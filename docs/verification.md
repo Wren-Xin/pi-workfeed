@@ -53,6 +53,46 @@ regress a path that the suite covers only with stubs.
 | `/compact` | either a real compaction with `before`, or the empty answer reported as `skipped` — never as a failure | pass — small session: `0 completed, 0 failed, 1 skipped — skipped: …Nothing to compact…`; large session: `1 completed, 0 failed`, `before: 24604` |
 | abnormal exit (kill mid-tool) | `1 started without an end line`, `0/1 prompts have a settle — … unknown, not zero`; offline rebuild needs no pi | pass — 5 events, rebuilt digest says exactly that |
 
+## pi 1.6.1 re-check (2026-11-27)
+
+pi 1.6.1 replaced 1.5.0 on the Windows host this release was originally verified on. A
+version bump can break a package like this without any change here — the extension API and
+the event names the handlers subscribe to are the host's, not ours — so the upgrade was
+followed by the checks below.
+
+- `pi --version` → `1.6.1`; `pi list` still resolves the checkout as a package.
+- every event the two extensions subscribe to is declared in 1.6.1's
+  `dist/core/extensions/types.d.ts` — `session_start`, `session_shutdown`,
+  `before_agent_start`, `agent_start`, `turn_start`, `turn_end`, `tool_call`,
+  `tool_execution_end`, `user_bash`, `after_provider_response`, `session_compact`,
+  `session_compact_failed`, `agent_settled`, and `session_tree` for the todo list — and so
+  are the context members used: `cwd`, `hasUI`, `model`, `thinkingLevel`,
+  `sessionManager.getSessionId/getSessionFile/getBranch`, `ui.notify/setStatus`,
+  `pi.events`, `pi.appendEntry`.
+- the compat view 1.6.1 hands extensions for `@earendil-works/pi-ai` still exports
+  `StringEnum` (now built with TypeBox's `TUnsafe` instead of a bare JSON schema), and
+  `pi-tui`'s `Text` and `typebox` are still among the virtual modules.
+- a headless session (`pi -p --no-session --mode json`) still produced the journal's own
+  picture: 16 events, `1/1 prompts have a settle`, `16 lines, 0 dropped, 0 of unknown
+  type`, digest written, and `workfeed_todo` present in the system prompt's tool list.
+  The provider was unreachable in that run (`ECONNREFUSED`, the local model was not
+  running), which is why no tool calls and no tokens appear — the point was extension
+  loading and the event path, not a model answer.
+
+What this does **not** cover: tool calls, todo attribution, `/compact`, fork and restart on
+1.6.1. Those paths are recorded above on 1.5.x only; a session with a real model and real
+tools is still what closes them.
+
+Two behaviours observed on 1.6.1 and left as they are, because both come from the host:
+
+- pi's automatic retry re-emits `agent_start` / `turn_start` / `turn_end` per attempt, so
+  one prompt that failed three times is recorded as four turns and the digest row reads
+  `| 1 | 14s | 4 | 0 |`. The settle line stays single and task coverage stays `1/1`.
+- `turn` numbers are 0-based (`0` for the first turn), which the machine schema's
+  `minimum: 1` does not allow. Pre-upgrade logs from 2026-11-10, 11-13 and 11-19 already
+  carried `turn: 0`, so this is a standing mismatch between the prose schema and pi's
+  counter, not something 1.6.1 introduced.
+
 ## Clean install from the published artifact
 
 Installing from the checkout proves nothing about the artifact: the checkout has `test/`, the
@@ -111,6 +151,7 @@ The digest states the real ratio instead of rounding it.
 |---|---|
 | Windows 11 · pi 1.5.0 · Node 22 | verified with the flow above |
 | Linux (Ubuntu 24.04 x64) · pi 1.5.1 · Node 24 | **verified** by a second-environment rerun of the same flow (the maintainer's own run on another machine, not a third party): all suites pass, the nine-step scenario completed including a real compaction, and 11 JSONL↔digest cross-checks matched (80 events, 4 tasks, 15 finished calls, `10/15` item attribution, `1 completed, 0 failed`). Linux-specific expectations held: log and digest `0600`, log dir `0700`, POSIX paths, Chinese text intact, date directory in local time |
+| Windows 11 · pi 1.6.1 · Node 24 | **partially re-verified** — session lifecycle only, per the re-check above: extensions load, events arrive, log and digest are written, `workfeed_todo` is registered; tool calls, todo attribution, compaction, fork and restart were not re-run on this version |
 | macOS | **not verified.** This project is limited by resources — no Apple hardware is available, so the extension has never been exercised on macOS. If you run it there and hit a problem, please open an issue with your pi version, your Node version, and the `## data quality` block of the affected digest |
 
 Linux and macOS run the same Node code path; the only platform-specific parts are the file
