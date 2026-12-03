@@ -74,6 +74,14 @@ function maxIdOf(todos: Todo[]): number {
 	return todos.reduce((m, t) => Math.max(m, t.id), 0);
 }
 
+/**
+ * Wrap footer status text in the same faint intensity pi applies to its own footer line, so the
+ * todo status reads like the journal status beside it. `ctx.ui.setStatus()` has no theme accessor
+ * and pi does not dim extension statuses, so we carry the sequence `theme.fg("dim", …)` emits
+ * (SGR 2 … 22;39). Only \r\n\t are stripped and ANSI is ignored for width, so layout is unaffected.
+ */
+const faint = (text: string): string => `\x1b[2m${text}\x1b[22;39m`;
+
 function summarize(todos: Todo[], now = Date.now()): string {
 	if (todos.length === 0) return "todo list is empty";
 	const done = todos.filter((t) => t.status === "completed").length;
@@ -172,7 +180,7 @@ export default function (pi: ExtensionAPI) {
 				const active = todos.find((t) => t.status === "in_progress");
 				const parts = [`${done}/${todos.length}`];
 				if (active) parts.push(`> ${active.text.slice(0, 28)} ${fmtDur(itemElapsedMs(active))}`);
-				ctx.ui.setStatus("workfeed-todo", parts.join(" · "));
+				ctx.ui.setStatus("workfeed-todo", faint(parts.join(" · ")));
 			}
 		}
 	};

@@ -192,7 +192,7 @@ directory as sensitive either way.
 └── workfeed-<sid>.digest.md     # derived: rebuilt from the .jsonl above, not from memory
 ```
 
-Status line shows `⏱ elapsed · tool · #item · tN · calls`.
+Status line shows `elapsed · tool · #item · tN · calls`, in the same faint as pi's own footer.
 
 Two surfaces, both real:
 

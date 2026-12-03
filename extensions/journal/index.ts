@@ -37,6 +37,16 @@ const SCHEMA_VERSION = 1;
 const FILE_MODE = 0o600;
 const DIR_MODE = 0o700;
 
+/**
+ * Wrap footer status text in the same faint intensity pi applies to its own footer line.
+ *
+ * `ctx.ui.setStatus()` takes plain text and exposes no theme accessor, and pi does not dim
+ * extension statuses (footer.js dims only the truncation ellipsis), so we carry the exact
+ * sequence `theme.fg("dim", …)` emits — SGR 2 … 22;39 (theme.js). `sanitizeStatusText` strips
+ * only \r\n\t and pi-tui's visibleWidth/truncateToWidth ignore ANSI, so layout is unaffected.
+ */
+const faint = (text: string): string => `\x1b[2m${text}\x1b[22;39m`;
+
 const EXCERPT = Math.max(0, Number(process.env.PI_WORKFEED_EXCERPT ?? 2048));
 const CONTENT = process.env.PI_WORKFEED_CONTENT !== "0";
 const ROOT = process.env.PI_WORKFEED_DIR || join(homedir(), ".pi", "agent", "logs");
@@ -349,13 +359,13 @@ export default function (pi: ExtensionAPI) {
 	const status = (ctx: ExtensionContext | undefined, running: boolean) => {
 		if (!ctx?.hasUI) return;
 		if (!running) {
-			ctx.ui.setStatus("workfeed", lastTaskMs ? `⏱ last ${fmtDur(lastTaskMs)}` : "");
+			ctx.ui.setStatus("workfeed", lastTaskMs ? faint(`last ${fmtDur(lastTaskMs)}`) : "");
 			return;
 		}
 		const elapsed = taskStartTs ? Date.now() - taskStartTs : 0;
 		const tail = currentTool ? ` · ${currentTool}` : "";
 		const it = item ? ` · #${item}` : "";
-		ctx.ui.setStatus("workfeed", `⏱ ${fmtDur(elapsed)}${tail}${it} · t${turnIndex} · ${tools} calls`);
+		ctx.ui.setStatus("workfeed", faint(`${fmtDur(elapsed)}${tail}${it} · t${turnIndex} · ${tools} calls`));
 	};
 
 	const startTicker = (ctx: ExtensionContext) => {
