@@ -89,7 +89,7 @@ Requirements:
 | Requirement | What this release was actually checked against |
 |---|---|
 | Node.js | **22.19.0 or newer** — pi's own floor (`@earendil-works/pi-coding-agent` declares the same in its `engines`), not a stricter one this package invented. Below it you are outside the version support is *stated* against, which is not the same as "will not run": the suites have also come back green on Node 22.12.0, and the first thing that would break on an older 22.x is the `--experimental-strip-types` flag itself |
-| pi coding agent | **1.5.0, 1.5.1 and 1.6.1** — the versions this release was exercised on a real host, not a compatibility range. 1.5.0 and 1.5.1 completed the full flow in [Verification](#verification); 1.6.1 was re-checked after the upgrade on its session lifecycle (load, prompt, turn, settle, shutdown, digest), not on the tool, todo, compaction or fork paths. Other versions are untested; a mismatch in event field names is exactly the kind of break this package survives by reporting rather than guessing |
+| pi coding agent | **1.5.0, 1.5.1, 1.6.1 and 1.7.0** — the versions this release was exercised on a real host, not a compatibility range. 1.5.0 and 1.5.1 completed the full flow in [Verification](#verification); 1.6.1 and 1.7.0 were each re-checked after their upgrade on the session lifecycle (load, prompt, turn, settle, shutdown, digest), not on the tool, todo, compaction or fork paths. Other versions are untested; a mismatch in event field names is exactly the kind of break this package survives by reporting rather than guessing |
 | OS | **Windows 11 and Ubuntu 24.04 only**; macOS is untested (no Apple hardware here) |
 
 The extensions import four packages they do not ship: `@earendil-works/pi-ai`,
@@ -398,6 +398,11 @@ The matrix in full — this is the only place the exact versions are written dow
   JSONL↔digest cross-checks matched, and `0600`/`0700` file modes held.
 - Windows 11 (pi 1.6.1, Node 24.22.1): **session lifecycle only** — both extensions load,
   events arrive, log and digest are written, `workfeed_todo` is registered; tool calls,
+  compaction, fork and restart were not re-run on this version.
+- Windows 11 (pi 1.7.0, Node 24.22.1): **session lifecycle + event path only** — both extensions
+  load, events arrive, the journal is written and `pi` exits 0; 1.7.0's only breaking change
+  (telemetry removal) does not touch this package. The retry-inflates-turns behaviour reproduced
+  live and the 0-based `turn` fix was confirmed in a real log; tool calls, todo attribution,
   compaction, fork and restart were not re-run on this version.
 - macOS: **not verified** — this project is limited by resources and has no Apple hardware
   available, so it was never exercised on macOS. If you run it there and hit a problem,

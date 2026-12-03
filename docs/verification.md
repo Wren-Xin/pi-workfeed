@@ -96,6 +96,32 @@ Two behaviours observed on 1.6.1. The first is left as it is (it comes from the 
   records the first turn as `turn: 0` — a value the old `minimum: 1` would have rejected, so
   it now guards the relaxation. pi's behaviour is unchanged and correct; only the contract was wrong.
 
+## pi 1.7.0 re-check (2026-12-03)
+
+pi 1.7.0 replaced 1.6.1 on the same Windows host (Node 24.22.1). 1.7.0's only breaking change
+is the removal of install telemetry (`enableInstallTelemetry`, `PI_TELEMETRY`,
+`/api/report-install`) — a surface this package does not touch. What pi-workfeed depends on was
+re-checked:
+
+- `pi --version` → `1.7.0`; `pi list` still resolves the checkout as a package, and
+  `workfeed_todo` still appears in the system prompt's tool list.
+- all 14 subscribed event names are still declared in 1.7.0's `dist/core/extensions/types.d.ts`
+  (no rename). `sessionManager.getSessionId` / `getBranch` are absent from that file in **both**
+  1.6.1 and 1.7.0 — they live in `agent-session.js` and are reached at runtime, so this is not a
+  1.7.0 change.
+- the compat exports pi-workfeed imports are unchanged: `StringEnum` (pi-ai compat view, built
+  with TypeBox `TUnsafe`), `pi-tui`'s `Text`, and `typebox` (still 1.3.27).
+- a headless session (`pi -p --no-session --mode json`) loaded both extensions and wrote the
+  journal: `session`, `prompt`, `agent_start`, `turn`, `settle`, `shutdown` all recorded, `pi`
+  exit 0, no extension error. The provider was unreachable (`ECONNREFUSED`, local model not
+  running), so pi auto-retried 3× — which live-reproduced the retry-inflates-turns note above
+  (`settle turns=4`, `4× agent_start`, `8× turn`, settle still single, coverage still `1/1`).
+  The recorded `turn` values were all `0`, confirming the 0-based fix in `1ecffd3`.
+
+What this does **not** cover: tool calls, todo attribution, `/compact`, fork and restart on
+1.7.0 — the same scope limit as the 1.6.1 re-check; a session with a real model and real tools
+is still what closes them.
+
 ## Clean install from the published artifact
 
 Installing from the checkout proves nothing about the artifact: the checkout has `test/`, the
@@ -155,6 +181,7 @@ The digest states the real ratio instead of rounding it.
 | Windows 11 · pi 1.5.0 · Node 22 | verified with the flow above |
 | Linux (Ubuntu 24.04 x64) · pi 1.5.1 · Node 24 | **verified** by a second-environment rerun of the same flow (the maintainer's own run on another machine, not a third party): all suites pass, the nine-step scenario completed including a real compaction, and 11 JSONL↔digest cross-checks matched (80 events, 4 tasks, 15 finished calls, `10/15` item attribution, `1 completed, 0 failed`). Linux-specific expectations held: log and digest `0600`, log dir `0700`, POSIX paths, Chinese text intact, date directory in local time |
 | Windows 11 · pi 1.6.1 · Node 24 | **partially re-verified** — session lifecycle only, per the re-check above: extensions load, events arrive, log and digest are written, `workfeed_todo` is registered; tool calls, todo attribution, compaction, fork and restart were not re-run on this version |
+| Windows 11 · pi 1.7.0 · Node 24 | **partially re-verified** — session lifecycle + event path only, per the 1.7.0 re-check above: extensions load, events arrive, journal written, `pi` exit 0, the retry-inflates-turns behaviour reproduced live and the 0-based `turn` fix confirmed in a real log; tool calls, todo attribution, compaction, fork and restart were not re-run on this version |
 | macOS | **not verified.** This project is limited by resources — no Apple hardware is available, so the extension has never been exercised on macOS. If you run it there and hit a problem, please open an issue with your pi version, your Node version, and the `## data quality` block of the affected digest |
 
 Linux and macOS run the same Node code path; the only platform-specific parts are the file
