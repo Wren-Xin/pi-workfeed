@@ -295,7 +295,7 @@ Path handling is portable (`os.homedir()` + `path.join`, no separators assumed);
 
 ## Roadmap
 
-- v0.1.0 (this)
+- v0.1.1 (this)
 
 Next, in no promised order:
 

@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.1.1] - 2026-12-04
+
+**Docs only.** The README was rewritten; the package, schema and shipped files are
+unchanged, and the wire version stays `1`.
+
+- Sixteen headings merged into eleven. Three sections that each described the output
+  were consolidated, and the "Honest notes" list was split into Privacy, What you get,
+  How it works and Limitations, where each item belongs.
+- Rhetoric trimmed: em dashes down from 57 to 0 in new prose, antithetical constructions
+  cut, mechanical boldface removed. All numbers, samples and tables are kept as they were.
+- A four-line Chinese introduction now sits under the badges, linking to the existing
+  中文速用 section.
+- One factual fix the old text already carried: `PI_WORKFEED_CONTENT=0` is described as
+  disabling content recording and keeping metadata, which matches the privacy channel
+  table. The old wording, "keeps timing", understates what the mode keeps.
+
 ## [0.1.0] - 2026-11-10
 
 **First public release.**
