@@ -160,7 +160,7 @@ No extra fields. Marks the agent loop beginning after a `prompt`.
 
 | `phase` | Field | Type | Req | Notes |
 |---|---|---|---|---|
-| `start` | `turn` | integer | yes | 1-based index within the task |
+| `start` | `turn` | integer | yes | 0-based index within the task; pi numbers the first turn `0` |
 | `start` | `model` | string | opt | model serving this turn |
 | `end` | `turn` | integer | yes | same index as its `start` |
 | `end` | `durMs` | integer | opt | `turn_start`→`turn_end` wall clock |

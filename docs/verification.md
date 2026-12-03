@@ -83,15 +83,18 @@ What this does **not** cover: tool calls, todo attribution, `/compact`, fork and
 1.6.1. Those paths are recorded above on 1.5.x only; a session with a real model and real
 tools is still what closes them.
 
-Two behaviours observed on 1.6.1 and left as they are, because both come from the host:
+Two behaviours observed on 1.6.1. The first is left as it is (it comes from the host); the second was a schema/prose mismatch that is now reconciled on the schema side:
 
 - pi's automatic retry re-emits `agent_start` / `turn_start` / `turn_end` per attempt, so
   one prompt that failed three times is recorded as four turns and the digest row reads
   `| 1 | 14s | 4 | 0 |`. The settle line stays single and task coverage stays `1/1`.
-- `turn` numbers are 0-based (`0` for the first turn), which the machine schema's
-  `minimum: 1` does not allow. Pre-upgrade logs from 2026-11-10, 11-13 and 11-19 already
-  carried `turn: 0`, so this is a standing mismatch between the prose schema and pi's
-  counter, not something 1.6.1 introduced.
+- `turn` numbers are 0-based (`0` for the first turn). Pre-upgrade logs from 2026-11-10,
+  11-13 and 11-19 already carried `turn: 0`, so this was a standing mismatch between the
+  prose/schema (`minimum: 1`) and pi's counter, not something 1.6.1 introduced. **Reconciled
+  2026-12-03 on the schema side**: the schema now declares `turn` as `minimum: 0` with a
+  0-based description, `docs/schema.md` says 0-based, and `test/fixtures/all-events.jsonl`
+  records the first turn as `turn: 0` — a value the old `minimum: 1` would have rejected, so
+  it now guards the relaxation. pi's behaviour is unchanged and correct; only the contract was wrong.
 
 ## Clean install from the published artifact
 

@@ -42,7 +42,7 @@
       "properties": {
         "t": { "const": "turn" },
         "phase": { "enum": ["start", "end"] },
-        "turn": { "type": "integer", "minimum": 1 },
+        "turn": { "type": "integer", "minimum": 0, "description": "0-based turn index within the task; pi numbers the first turn 0" },
         "durMs": { "type": "integer", "minimum": 0 },
         "outcome": { "type": "string" },
         "stopReason": { "type": "string" },
