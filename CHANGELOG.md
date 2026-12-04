@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.1.2] - 2026-12-05
+
+**Task-tracking fixes.** Wire stays `1`; no event field or type changed.
+
+- `workfeed_todo` gains `action=update`: `{id, status}` changes one item's status by
+  id, preserving its text and accumulated time. `write` and `update` now share one
+  `applyStatus()` helper, so opening and closing a timing stretch cannot drift into
+  two meanings. Unknown ids are reported in `details.unresolvedIds` only; they never
+  enter the JSONL wire.
+- A partial `write` is no longer silent. When the incoming list omits old items,
+  the result warns and reports `details.dropped` with each item's id, text and
+  elapsed time. The write is still applied — this release does not change the
+  existing full-replace semantics or add an `allowDrop` gate. Removing silence is
+  enough to fix the reported defect without breaking callers.
+- The digest's `data quality` block now says "item attribution is unavailable"
+  when a session has several tool calls but recorded no task list. The digest is a
+  derived view: nothing was added to the event schema or the frozen snapshot.
+- A post-compaction re-injection was implemented and then **removed after a live
+  test disproved it**. Handlers for `session_compact` and `before_agent_start` did
+  fire, and returning `systemPrompt` / mutating `systemPromptOptions.sections` and
+  `promptGuidelines` were all accepted by pi 1.7.0, but the injected text never
+  reached the model on the turn after compaction. Shipping a hook that appears to
+  work in unit tests but not on a real host would be worse than leaving the
+  limitation unchanged.
+
 ## [0.1.1] - 2026-12-04
 
 **Docs only.** The README was rewritten; the package, schema and shipped files are

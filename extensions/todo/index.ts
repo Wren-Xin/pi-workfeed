@@ -32,16 +32,20 @@ interface Todo {
 }
 
 interface TodoDetails {
-	action: "write" | "list" | "clear";
+	action: "write" | "update" | "list" | "clear";
 	todos: Todo[];
 	nextId: number;
 	error?: string;
+	/** Items omitted by a partial write. The write was still applied; this is a warning, not a rejection. */
+	dropped?: Array<{ id: number; text: string; elapsedMs: number }>;
+	/** ids passed to action=update that no longer exist in the list */
+	unresolvedIds?: number[];
 }
 
 const CUSTOM_TYPE = "workfeed:todo";
 
 const Params = Type.Object({
-	action: StringEnum(["write", "list", "clear"] as const),
+	action: StringEnum(["write", "update", "list", "clear"] as const),
 	todos: Type.Optional(
 		Type.Array(
 			Type.Object({
@@ -49,6 +53,15 @@ const Params = Type.Object({
 				status: Type.Optional(StringEnum(["pending", "in_progress", "completed"] as const)),
 			}),
 			{ description: "Complete list for action=write; missing status means pending" },
+		),
+	),
+	updates: Type.Optional(
+		Type.Array(
+			Type.Object({
+				id: Type.Integer({ minimum: 1, description: "Item id from action=list" }),
+				status: StringEnum(["pending", "in_progress", "completed"] as const),
+			}),
+			{ description: "Status-only changes for action=update; text and timing are preserved" },
 		),
 	),
 });
@@ -67,6 +80,22 @@ function fmtDur(ms: number | undefined): string {
 function itemElapsedMs(t: Todo, now = Date.now()): number {
 	const base = t.elapsedMs || 0;
 	return t.status === "in_progress" && t.startedAt ? base + (now - t.startedAt) : base;
+}
+
+/**
+ * The one place a status change opens or closes a timing stretch. Both `write`
+ * and `update` go through it, so they cannot drift into two different meanings.
+ */
+function applyStatus(item: Todo, status: TodoStatus, now: number): void {
+	// leaving in_progress: close the running stretch
+	if (item.status === "in_progress" && item.startedAt && status !== "in_progress") {
+		item.elapsedMs = (item.elapsedMs || 0) + Math.max(0, now - item.startedAt);
+		item.startedAt = undefined;
+	}
+	// entering in_progress: open a stretch
+	if (status === "in_progress" && !item.startedAt) item.startedAt = now;
+	// rolling back to pending keeps the timing: history is for review
+	item.status = status;
 }
 
 /** Ids are join keys, so recovery falls back to max+1, never to length+1. */
@@ -211,10 +240,10 @@ export default function (pi: ExtensionAPI) {
 		name: "workfeed_todo",
 		label: "Todo",
 		description:
-			"Maintain the task list and time each item automatically. action=write replaces the whole list (timing is kept for items whose text matches); action=list is read-only; action=clear empties it. Item ids keep counting up for the whole session and are never reused, so they stay unique join keys. Keep at most one item in_progress.",
+			"Maintain the task list and time each item automatically. action=write replaces the whole list (timing is kept for items whose text matches); action=update changes only the status of existing items by id, preserving text and timing; action=list is read-only; action=clear empties it. Item ids keep counting up for the whole session and are never reused, so they stay unique join keys. Keep at most one item in_progress.",
 		promptSnippet: "Track multi-step work in a task list with per-item timing",
 		promptGuidelines: [
-			"Use workfeed_todo with action=write for work that needs 3+ steps, and update statuses as you go; keep exactly one item in_progress.",
+			"Use workfeed_todo with action=write for work that needs 3+ steps. To change progress, call action=update with the item id instead of re-sending the whole list; keep exactly one item in_progress.",
 			"Write the list in a turn of its own, before the tools it tracks. A tool call made while no item is in_progress is recorded with no item, so bundling the todo write with a bash/read call in the same turn costs that call its attribution and lowers the digest's attribution rate.",
 			"Call workfeed_todo again after each meaningful step so progress is visible, and mark an item completed only once its result is verified.",
 		],
@@ -223,6 +252,36 @@ export default function (pi: ExtensionAPI) {
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			const action = params.action;
 			const now = Date.now();
+
+			if (action === "update") {
+				const changes = params.updates ?? [];
+				if (changes.length === 0) {
+					return {
+						content: [{ type: "text", text: "error: update needs a non-empty updates array" }],
+						details: { action, todos: [...todos], nextId, error: "empty updates" } as TodoDetails,
+					};
+				}
+				const byId = new Map(todos.map((t) => [t.id, t]));
+				const unresolvedIds: number[] = [];
+				for (const change of changes) {
+					const item = byId.get(change.id);
+					if (!item) {
+						unresolvedIds.push(change.id);
+						continue;
+					}
+					applyStatus(item, change.status, now);
+				}
+				persist();
+				renderStatus(ctx as ExtensionContext);
+				publish(ctx as ExtensionContext);
+				const warn = unresolvedIds.length
+					? `\n(note: unknown item id${unresolvedIds.length === 1 ? "" : "s"}: ${unresolvedIds.join(", ")})`
+					: "";
+				return {
+					content: [{ type: "text", text: `${listText(todos, now)}${warn}` }],
+					details: { action, todos: [...todos], nextId, unresolvedIds } as TodoDetails,
+				};
+			}
 
 			if (action === "list") {
 				renderStatus(ctx as ExtensionContext);
@@ -256,6 +315,10 @@ export default function (pi: ExtensionAPI) {
 			}
 
 			const prevByText = new Map(todos.map((t) => [t.text, t]));
+			// A partial list is still applied (backward compatible), but it is never
+			// silent: report exactly what this write dropped so the next status change
+			// can use action=update instead of re-sending a reworded whole list.
+			const dropped = todos.filter((t) => !incoming.some((raw) => raw.text.trim() === t.text));
 			const next: Todo[] = [];
 			for (const raw of incoming) {
 				const text = raw.text.trim();
@@ -263,29 +326,30 @@ export default function (pi: ExtensionAPI) {
 				const status: TodoStatus = raw.status ?? "pending";
 				const prev = prevByText.get(text);
 				const item: Todo = prev ? { ...prev } : { id: nextId++, text, status, elapsedMs: 0 };
-
-				// leaving in_progress: close the running stretch
-				if (item.status === "in_progress" && item.startedAt && status !== "in_progress") {
-					item.elapsedMs = (item.elapsedMs || 0) + Math.max(0, now - item.startedAt);
-					item.startedAt = undefined;
-				}
-				// entering in_progress: open a stretch
-				if (status === "in_progress" && !item.startedAt) item.startedAt = now;
-				// rolling back to pending keeps the timing: history is for review
-				item.status = status;
+				applyStatus(item, status, now);
 				next.push(item);
 			}
 
 			const actives = next.filter((t) => t.status === "in_progress");
 			todos = next;
 			persist();
-				renderStatus(ctx as ExtensionContext);
-				publish(ctx as ExtensionContext);
+			renderStatus(ctx as ExtensionContext);
+			publish(ctx as ExtensionContext);
 
 			const warn = actives.length > 1 ? `\n(note: ${actives.length} items are in_progress; keep one)` : "";
+			const droppedNote = dropped.length
+				? `\n(warning: ${dropped.length} old item${dropped.length === 1 ? "" : "s"} omitted from this write — ${dropped.map((t) => `#${t.id} ${t.text}`).join("; ")}. They were removed. Use action=update to change status without re-sending the list.)`
+				: "";
 			return {
-				content: [{ type: "text", text: `${listText(todos, now)}${warn}` }],
-				details: { action, todos: [...todos], nextId } as TodoDetails,
+				content: [{ type: "text", text: `${listText(todos, now)}${warn}${droppedNote}` }],
+				details: {
+					action,
+					todos: [...todos],
+					nextId,
+					...(dropped.length
+						? { dropped: dropped.map((t) => ({ id: t.id, text: t.text, elapsedMs: itemElapsedMs(t, now) })) }
+						: {}),
+				} as TodoDetails,
 			};
 		},
 

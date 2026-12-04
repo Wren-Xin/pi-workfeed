@@ -188,6 +188,11 @@ export function buildDigest(input: DigestInput): string {
 		lines.push("");
 		lines.push(`- tool calls: ${q.calls} finished${q.unfinished > 0 ? `, ${q.unfinished} started without an end line (crash, kill or abort)` : ""}`);
 		lines.push(`- item attribution: ${q.attributed}/${q.calls} calls carry an item (${pctAttr})`);
+		if (todos.length === 0 && q.calls >= 3) {
+			// No todo line means either the extension never loaded or the model never
+			// built a list. The digest cannot tell which, so state only what is visible.
+			lines.push("- task tracking: no task list was recorded in this session — item attribution is unavailable");
+		}
 		lines.push(`- token totals: ${q.tasksWithTokens}/${tasks.length} tasks report a non-zero total`);
 		if (q.prompts !== undefined) {
 			const open = q.unsettled ?? 0;
