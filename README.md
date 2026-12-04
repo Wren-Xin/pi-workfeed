@@ -18,7 +18,7 @@ The package has three pieces:
 [What you get](#what-you-get) · [Ask the agent](#ask-the-agent) ·
 [How this relates to other tooling](#how-this-relates-to-other-tooling) ·
 [Reference](#reference) · [Limitations](#limitations) · [Verification](#verification) ·
-[Roadmap](#roadmap) · [中文速用](#中文速用)
+[Roadmap](#roadmap) · [中文速用](#中文速用) · [Discussions](https://github.com/Wren-Xin/pi-workfeed/discussions)
 
 ## How it works
 
@@ -312,6 +312,7 @@ Release history (the pre-release iteration from `0.1.0-dev` to `0.4.6`) is in [`
 - 隐私：`PI_WORKFEED_CONTENT=0` 只记元数据——不落提示词、工具输出、命令正文与 todo 文本，路径只留末段；
   参数通道单独由 `PI_WORKFEED_ARGS`（`full`/`redacted`/`shape`/`off`）控制；任何模式下参数值都会过一遍脱敏（含 `full` 与未知工具的兜底分支）。
 - 脱敏是**尽力而为**：能认出 `--token …`、`Authorization:`、`API_KEY=`、`sk-`、`AKIA`、JWT、PEM 私钥、`curl -u`、`DATABASE_URL=`、`scheme://user:pw@host` 这类形状，认不出「长得像普通单词」的密钥。日志文件按 `0600` 写在 `0700` 目录里（Windows 只能尽力），但无论哪种模式都请把它当敏感数据。
+- 问答与想法：[GitHub Discussions](https://github.com/Wren-Xin/pi-workfeed/discussions)（Q&A 可标记答案；明确的 bug 仍走 Issues）。
 
 ## License
 
