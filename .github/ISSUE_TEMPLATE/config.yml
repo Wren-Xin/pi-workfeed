@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and ideas
+    url: https://github.com/Wren-Xin/pi-workfeed/discussions
+    about: Usage questions and feature ideas go here. Issues are for reproducible bugs.
+  - name: Security vulnerability
+    url: https://github.com/Wren-Xin/pi-workfeed/blob/main/SECURITY.md
+    about: Report privately through the channels in this file. Never open a public issue.
