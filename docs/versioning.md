@@ -68,6 +68,17 @@ A tag is cut only when all of these are true on the commit being tagged:
    commit (delete the old tag locally and on both remotes, cut it again) rather than publishing
    a tree the tag does not describe — then run the clean-install probe on that artifact, and
    verify from the registry (`npm view pi-workfeed versions`, `dist-tags.latest`) once it is out.
+7. A GitHub Release is published for **every** `v<package version>` tag, including the first
+   one and any historical tags when a repository is being backfilled. A tag on its own is
+   only a git pointer; the Releases page is where a reader finds the release notes, and a
+   repository with tags but no releases reads as abandoned. Create it with
+   `gh release create v<package version> --verify-tag --title "v<package version>" --notes-file <notes>`
+   so a missing remote tag aborts instead of silently creating one from whatever `main`
+   happens to be. Write the notes from that version's `CHANGELOG.md` section verbatim, plus
+   an install line (`npm install pi-workfeed@<version>`) and a link to the full changelog.
+   Attach no binary assets: the package ships code and docs, has no CLI and no build step,
+   so an asset would only be a second copy to keep in sync. `--latest` is decided from date
+   and version; confirm after publishing that it points at the current version.
 
 ## What enforces this
 
