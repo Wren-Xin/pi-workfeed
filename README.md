@@ -18,7 +18,7 @@ The package has three pieces:
 [What you get](#what-you-get) · [Ask the agent](#ask-the-agent) ·
 [How this relates to other tooling](#how-this-relates-to-other-tooling) ·
 [Reference](#reference) · [Limitations](#limitations) · [Verification](#verification) ·
-[Roadmap](#roadmap) · [中文速用](#中文速用) · [Discussions](https://github.com/Wren-Xin/pi-workfeed/discussions)
+[Roadmap](#roadmap) · [中文速用](#中文速用) · [Discussions](https://github.com/Wren-Xin/pi-workfeed/discussions) · [Contributing](https://github.com/Wren-Xin/pi-workfeed/blob/main/CONTRIBUTING.md) · [Security](https://github.com/Wren-Xin/pi-workfeed/blob/main/SECURITY.md)
 
 ## How it works
 
