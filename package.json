@@ -28,6 +28,7 @@
     "skills",
     "docs",
     "schemas",
+    "assets",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"
@@ -51,6 +52,7 @@
     ],
     "skills": [
       "./skills"
-    ]
+    ],
+    "image": "https://raw.githubusercontent.com/Wren-Xin/pi-workfeed/main/assets/preview.png"
   }
 }
