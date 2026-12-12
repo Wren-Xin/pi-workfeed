@@ -1,7 +1,7 @@
 {
   "name": "pi-workfeed",
   "version": "0.1.2",
-  "description": "Structured event journal for Pi agent workflows, with task timing, replay, and evidence-based analysis",
+  "description": "Workflow evidence for the pi coding agent: tool calls and todo timing attributed to tasks, plus a digest the model can read",
   "keywords": [
     "pi-package",
     "pi",
