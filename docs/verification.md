@@ -122,6 +122,28 @@ What this does **not** cover: tool calls, todo attribution, `/compact`, fork and
 1.7.0 — the same scope limit as the 1.6.1 re-check; a session with a real model and real tools
 is still what closes them.
 
+## pi 1.10.0 re-check (2026-12-12)
+
+pi 1.8.0, 1.9.0, 1.9.1 and 1.10.0 shipped between 2026-12-03 and 2026-12-11 while this
+package's verification matrix still ended at 1.7.0. Their breaking changes were reviewed from
+the changelog first: `getShellConfig()` command transport on Windows (this package does not
+spawn shells), `SessionManager.open()` session-dir semantics (it does not open sessions),
+OpenRouter image-API renames and codemode `reachesTools` / pending namespaces (it uses neither)
+— none touch pi-workfeed. 1.10.0 was then run for real, replacing 1.7.0 on the same Windows
+host (Node 24.22.1):
+
+- `pi --version` → `1.10.0`; `pi list` still resolves the checkout as a package.
+- a non-interactive session (`pi -p`, deepseek provider) loaded both extensions, recorded
+  real tool calls — one `bash` call landing with task attribution and two `workfeed_todo`
+  calls — wrote both the journal and the digest, and exited 0. The digest's data quality
+  block reported 3 finished calls, `1/1` tasks with a settle and a non-zero token total.
+- 1.8.0–1.9.1 were reviewed from their changelogs, not run.
+
+What this does **not** cover: `/compact`, fork and restart on 1.10.0 — the same scope limit
+as the earlier re-checks. Note also that 1.8.0's new `pi.appendUsage()` (record usage the
+session's messages do not carry, e.g. a subagent's) is the official channel for the token
+gap below; the integration decision is logged as ADR-WF-004, not yet implemented.
+
 ## Clean install from the published artifact
 
 Installing from the checkout proves nothing about the artifact: the checkout has `test/`, the
@@ -182,6 +204,7 @@ The digest states the real ratio instead of rounding it.
 | Linux (Ubuntu 24.04 x64) · pi 1.5.1 · Node 24 | **verified** by a second-environment rerun of the same flow (the maintainer's own run on another machine, not a third party): all suites pass, the nine-step scenario completed including a real compaction, and 11 JSONL↔digest cross-checks matched (80 events, 4 tasks, 15 finished calls, `10/15` item attribution, `1 completed, 0 failed`). Linux-specific expectations held: log and digest `0600`, log dir `0700`, POSIX paths, Chinese text intact, date directory in local time |
 | Windows 11 · pi 1.6.1 · Node 24 | **partially re-verified** — session lifecycle only, per the re-check above: extensions load, events arrive, log and digest are written, `workfeed_todo` is registered; tool calls, todo attribution, compaction, fork and restart were not re-run on this version |
 | Windows 11 · pi 1.7.0 · Node 24 | **partially re-verified** — session lifecycle + event path only, per the 1.7.0 re-check above: extensions load, events arrive, journal written, `pi` exit 0, the retry-inflates-turns behaviour reproduced live and the 0-based `turn` fix confirmed in a real log; tool calls, todo attribution, compaction, fork and restart were not re-run on this version |
+| Windows 11 · pi 1.10.0 · Node 24 | **partially re-verified** — session lifecycle + event path with real tools, per the 1.10.0 re-check above: extensions load, a real `bash` call and `workfeed_todo` calls land with task attribution, journal and digest written, `pi -p` exit 0; 1.8.0–1.9.1 reviewed from changelogs only; compaction, fork and restart were not re-run on this version |
 | macOS | **not verified.** This project is limited by resources — no Apple hardware is available, so the extension has never been exercised on macOS. If you run it there and hit a problem, please open an issue with your pi version, your Node version, and the `## data quality` block of the affected digest |
 
 Linux and macOS run the same Node code path; the only platform-specific parts are the file
