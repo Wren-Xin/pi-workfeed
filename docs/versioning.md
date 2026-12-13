@@ -80,6 +80,20 @@ A tag is cut only when all of these are true on the commit being tagged:
    so an asset would only be a second copy to keep in sync. `--latest` is decided from date
    and version; confirm after publishing that it points at the current version.
 
+## Keeping pace with the host
+
+Step 2 above says a pi release that renames a field is caught by a real run. That run is
+scheduled, not remembered: `.github/workflows/compat.yml` runs `scripts/compat-probe.mjs`
+once a week (and on demand) against the newest published pi, on Linux and on Windows. The
+probe installs that pi, installs this package into a throwaway home, starts one headless
+session, and asserts a journal line was written — the same load check the per-version
+re-checks in `docs/verification.md` performed by hand. A failed probe is a red status the
+maintainer is emailed about, so the platform matrix cannot lag a host release unnoticed.
+
+It covers extension loading, the event path and journal writing. It deliberately does not
+re-run compaction, fork, restart or tool attribution — those remain the manual re-checks.
+A green probe is "still loads on current pi", nothing more, and is reported as such.
+
 ## What enforces this
 
 `test/version.test.mjs` reads the four declarations and compares them:

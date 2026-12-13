@@ -144,6 +144,24 @@ as the earlier re-checks. Note also that 1.8.0's new `pi.appendUsage()` (record 
 session's messages do not carry, e.g. a subagent's) is the official channel for the token
 gap below; the integration decision is logged as ADR-WF-004, not yet implemented.
 
+## Weekly automated compat probe
+
+The re-checks above run by hand when the maintainer upgrades pi. Between those, a scheduled
+probe keeps the matrix from going stale unnoticed: `.github/workflows/compat.yml` runs
+`scripts/compat-probe.mjs` weekly against the newest published pi, on Linux and on Windows.
+It installs that pi, installs this package into a throwaway home, starts one headless session
+with no reachable provider, and asserts the journal's `session` line was written — the same
+load surface the 1.6.1 and 1.7.0 re-checks covered, now triggered on a schedule rather than
+from memory.
+
+- A PASS proves: both extensions load, the subscribed events still fire, and the journal and
+  digest are still written on the current pi.
+- A PASS does not prove: tool attribution, `/compact`, fork and restart on the current pi.
+  Those remain the manual re-checks above; a green probe never closes them.
+- A failure arrives as a red scheduled run (the watcher is emailed), which is what stops the
+  recurring gap this file records — a host re-check had lagged several pi releases before a
+  real run caught up.
+
 ## Clean install from the published artifact
 
 Installing from the checkout proves nothing about the artifact: the checkout has `test/`, the

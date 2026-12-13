@@ -1,0 +1,27 @@
+name: compat
+
+# Keeps the verification matrix from silently lagging a pi release (versioning.md: a
+# host that renames a field is caught by a real run, not by npm). Runs weekly and on
+# demand; it does not run on every push because it installs a pi from npm over the network.
+on:
+  schedule:
+    - cron: "0 6 * * 1" # Mondays 06:00 UTC
+  workflow_dispatch:
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      # Install the current published pi, then ask whether the extensions still load and
+      # still journal. The probe ships nothing and edits no shipped file.
+      - run: npm install -g @earendil-works/pi-coding-agent@latest
+      - run: node scripts/compat-probe.mjs

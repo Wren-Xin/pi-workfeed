@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.1.3] - 2026-12-13
+
+**Scheduled compatibility probe.** Wire stays `1`; no shipped file changed, and no event
+field or type changed. This release only adds the recurring real run the docs promised.
+
+- A headless probe (`scripts/compat-probe.mjs`) installs the current published pi, installs
+  this package into a throwaway home, starts one session, and asserts the journal's `session`
+  line is written — extension loading plus the event path, the same surface the manual
+  1.6.1 / 1.7.0 re-checks covered.
+- It runs weekly and on demand (`.github/workflows/compat.yml`), on Linux and Windows, so the
+  verification matrix cannot lag a host release without someone being emailed. A previous gap
+  left this file's host line stuck an older pi for several releases before a real run caught up.
+- The probe states its own limit: it covers load, events and journal writing only. Tool
+  attribution, `/compact`, fork and restart stay the manual re-checks in
+  [`docs/verification.md`](docs/verification.md); a green probe never closes them.
+- Documentation-only otherwise: `docs/versioning.md` now names the probe as the "real run" it
+  previously left to memory.
+
 ## [0.1.2] - 2026-12-05
 
 **Task-tracking fixes.** Wire stays `1`; no event field or type changed.
