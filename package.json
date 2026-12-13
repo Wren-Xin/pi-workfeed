@@ -1,7 +1,7 @@
 {
   "name": "pi-workfeed",
-  "version": "0.1.3",
-  "description": "Workflow evidence for the pi coding agent: tool calls and todo timing attributed to tasks, plus a digest the model can read",
+  "version": "0.1.4",
+  "description": "Observability for the pi coding agent: an append-only JSONL record of tool calls and todo timing attributed to tasks, plus a digest the model can read",
   "keywords": [
     "pi-package",
     "pi",
@@ -28,7 +28,6 @@
     "skills",
     "docs",
     "schemas",
-    "assets",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"

@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.4] - 2026-12-13
+
+**A lighter install.** A fresh `pi install` is now tens of kilobytes instead of 1.5 MB. The
+package was carrying a gallery screenshot that nothing inside it ever opened; that image is
+gone from the install and stays in the repository, where its web address still shows it.
+
+- `assets/` dropped from the published files. `preview.png` remains in the repo, shown through
+  its GitHub raw URL by the `pi.image` manifest field — no code, doc, schema or skill inside
+  the package referenced it.
+- The package description now leads with what it is — observability over an append-only JSONL
+  journal — so it is findable by those terms in the npm index (which searches the description
+  and author, not the keyword list).
+- Nothing functional changed: wire stays `1`, every shipped file is the same code and text.
+
 ## [0.1.3] - 2026-12-13
 
 **Scheduled compatibility probe.** Wire stays `1`; no shipped file changed, and no event
