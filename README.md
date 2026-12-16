@@ -10,9 +10,9 @@ Workflow telemetry for the [pi](https://pi.dev) coding agent. pi-workfeed record
 
 The package has three pieces:
 
-1. A todo tool, `workfeed_todo`, with per-item timing. The prefixed name avoids a load-time name conflict, so it can coexist with other todo extensions.
-2. An event journal: tasks, turns, tool calls, tokens and todo changes in one JSONL stream.
-3. A digest, a small summary derived from that stream, so the model reads 200 lines, not 20 000.
+1. A todo tool, `workfeed_todo`, with per-item timing. `action=complete` finishes an item and can carry an optional **evidence package** (free text plus example `commit` / `exitCode` fields), written in the same append as the completion and locked thereafter. Completed items are terminal. The prefixed name avoids a load-time name conflict, so it can coexist with other todo extensions.
+2. An event journal: tasks, turns, tool calls, tokens and todo changes in one JSONL stream. Completion evidence is a wire-`v2` line alongside the original v1 events; readers accept both.
+3. A digest, a small summary derived from that stream, so the model reads 200 lines, not 20 000. Its `## completion evidence` section reports coverage and checkable leads only — an item without evidence is *not collected*, never a failure, and the digest never invents a confidence score.
 
 **Contents:** [How it works](#how-it-works) · [Install](#install) · [Privacy](#privacy) ·
 [What you get](#what-you-get) · [Ask the agent](#ask-the-agent) ·
@@ -126,6 +126,8 @@ What each channel records is a fixed policy. A log is expected to be shared, att
 | paths (cwd, session file, read/write targets) | full | last segment only, `<…>/name` |
 | other tool arguments | per-tool summary (`redacted`) | key names + byte counts (`shape`) |
 | todo text | kept ≤120 chars | omitted, length only |
+| evidence body | kept ≤3000 chars, redacted | omitted, `textChars` only |
+| evidence commit / exit code | kept | **kept** (checkable leads survive metadata-only mode) |
 
 `PI_WORKFEED_ARGS` overrides the argument channel alone: `full` (debugging), `redacted`, `shape`, `off`. Argument values are scrubbed in every mode, including `full` and the fallback branch used for tools this package does not know (MCP servers, other extensions).
 
@@ -296,9 +298,9 @@ Path handling is portable (`os.homedir()` + `path.join`, no separators assumed);
 
 ## Roadmap
 
-- v0.1.4 (this)
+- v0.2.0 (this) — completion evidence (wire v2), evidence-aware todo, terminal completion state
+- v0.1.4
 - v0.1.3
-- v0.1.2
 
 Next, in no promised order:
 

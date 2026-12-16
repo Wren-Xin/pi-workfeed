@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.2.0]
+
+Breaking (wire v2, v1 stays frozen and coexists):
+
+- **Completion evidence.** `workfeed_todo` gains `action=complete` with an optional evidence
+  package (free text plus example `commit` / `exitCode` fields). Evidence is written in the
+  SAME single append as the completed todo row, so a task can never be recorded complete
+  with its evidence lost. A write failure is surfaced and the item stays open for retry.
+- **Completed is terminal.** A finished item can no longer be reopened via `update` or
+  re-sending the list. Finish work through `action=complete`, not a status edit.
+- **New wire event `t:"evidence"` (`v=2`)**, described by the new
+  `schemas/workfeed-event-v2.schema.json`. All 11 original event types remain `v=1`;
+  the v1 schema and its frozen snapshot are untouched. Logs mix v1 and v2 lines.
+- **Readers accept `v∈{1,2}`** across parse → replay → aggregate → digest.
+
+Added:
+
+- Digest section `## completion evidence`: coverage and externally-checkable leads
+  (`commit` / `exitCode`) only — no confidence score, no "verified" verdict. An item with
+  no evidence is reported as *not collected*, never as failed or non-compliant.
+- Shared sink (`extensions/journal/sink.ts`) owns the atomic append path used by both
+  extensions; metadata-only mode (`PI_WORKFEED_CONTENT=0`) keeps `textChars` and the
+  checkable fields but omits the evidence body.
+- Tests: `test/evidence-flow.test.mjs`, `test/evidence-write.test.mjs`.
+
 ## [0.1.4] - 2026-12-13
 
 **A lighter install.** A fresh `pi install` is now tens of kilobytes instead of 1.5 MB. The
