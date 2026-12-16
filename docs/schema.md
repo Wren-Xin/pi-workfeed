@@ -435,6 +435,16 @@ failure mode, not a hypothetical:
 10. Use `settle.tokens.total` as-is (already normalized); do not re-derive a "better" total.
 11. Never use `shutdown` counters as session totals.
 12. Never compare `task`/`item` values across sessions; see the scope table in §3.
+13. Accept `v ∈ {1,2}`: a `v:2` line is the `t:"evidence"` event added in §13. Do not reject
+    it as an unknown version, and do not fold it into the `t:"todo"` row beside it — the two
+    lines are separate events sharing one append and one `ts`.
+14. Treat evidence as a **self-reported lead**, not verification: a completed todo with no
+    paired evidence line is *not collected*, a neutral state — not a failure, an incomplete
+    task, or a protocol violation. Coverage counts only the evidence lines actually present;
+    never render a confidence score or a "verified" verdict.
+
+Logs may mix v1 and v2 lines; a reader that drops v2 loses completion evidence without any
+integrity error to warn it.
 
 ## 12. Known gaps
 

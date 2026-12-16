@@ -23,7 +23,16 @@ Added:
 - Shared sink (`extensions/journal/sink.ts`) owns the atomic append path used by both
   extensions; metadata-only mode (`PI_WORKFEED_CONTENT=0`) keeps `textChars` and the
   checkable fields but omits the evidence body.
-- Tests: `test/evidence-flow.test.mjs`, `test/evidence-write.test.mjs`.
+- **Reorganized the bundled skill** (`skills/workfeed-analysis/SKILL.md`) into two layers:
+  an `## Analysis criteria` framework of four judgements (Completion, Observation, Inference
+  with a Deep-review branch for unfinished work, Hypothesis) over the existing data handbook.
+  It separates the two classes of user input (initial prompt vs post-completion prompts),
+  grades evidence against specific requirements, and adds temporary external baselines for
+  magnitude-only comparison. The skill description now also triggers on "was this really
+  completed / is there checkable evidence" questions; README's "Ask the agent" examples and
+  roadmap entry follow suit.
+- Tests: `test/evidence-flow.test.mjs`, `test/evidence-write.test.mjs`,
+  `test/todo-complete.test.mjs`, `test/digest-evidence.test.mjs`.
 
 ## [0.1.4] - 2026-12-13
 

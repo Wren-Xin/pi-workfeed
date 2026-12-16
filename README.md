@@ -240,8 +240,16 @@ There is no report generator, no HTML page, no metrics daemon. The entry point i
 - "which tool calls were slow, and were they slow because of the tool or the model?"
 - "which todo item ate the most time, and did it actually finish?"
 - "look at the last failures and tell me whether they are one root cause"
+- "was this task really completed, and is there any evidence I can check?"
+- "the result isn't what I asked for — work out why the task fell short"
 
-The bundled skill gives the agent the measurement definitions and the drill-down procedure, so it does not guess what `durationMs` means or confuse wall clock with monotonic tool time.
+The bundled skill is organized in two layers: an **analysis criteria** framework that walks
+four judgements in order (Completion, Observation, Inference or a Deep-review branch for
+unfinished work, Hypothesis), and the **data handbook** beneath it holding the measurement
+definitions and drill-down procedure. So the agent does not guess what `durationMs` means,
+confuse wall clock with monotonic tool time, or treat the presence of a commit as proof that a
+requirement was met. Completion is a composite judgement, and a finding is not a confirmed
+optimization hypothesis.
 
 ## How this relates to other tooling
 
@@ -298,7 +306,7 @@ Path handling is portable (`os.homedir()` + `path.join`, no separators assumed);
 
 ## Roadmap
 
-- v0.2.0 (this) — completion evidence (wire v2), evidence-aware todo, terminal completion state
+- v0.2.0 (this) — completion evidence (wire v2), evidence-aware todo, terminal completion state, and the four-criteria analysis framework in the bundled skill
 - v0.1.4
 - v0.1.3
 
