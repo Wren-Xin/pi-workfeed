@@ -409,7 +409,8 @@ The digest is a projection of the log: `parse → aggregate → buildDigest`
   field, changing a field's type or meaning, changing an invariant's guarantee.
 - **Additive** fields do not bump `v`: consumers tolerate unknown keys.
 - A producer MUST NOT reuse a field name for a different meaning within `v = 1`.
-- Consumers MUST reject unknown `v` values (§2) rather than best-effort parse them.
+- Consumers MUST reject unknown `v` values (§2) rather than best-effort parse them. As of
+  wire v2 the reader accepts exactly `v ∈ {1, 2}`; everything else is still rejected. See §13.
 - The wire version is only **one of three independent axes**. It does not follow the npm
   package version, and neither follows a git tag: see `docs/versioning.md` for how the three
   relate, when each moves, and the release checklist that keeps them from drifting apart.
@@ -452,3 +453,45 @@ failure mode, not a hypothetical:
 - **Integrity is reported, not repaired.** A damaged line is named in the digest and
   `hasDamage(integrity)` returns true for a caller (`replayLog`); nothing rewrites the log.
   Repairing truth is out of scope on purpose.
+
+## 13. Wire v2 — completion evidence (additive, v1 stays frozen)
+
+Wire v2 adds **one** event type and changes nothing else. The 11 original types stay `v = 1`
+and their schema (`workfeed-event-v1.schema.json`) plus frozen snapshot are untouched; a
+single log file legitimately mixes v1 and v2 lines.
+
+**`t:"evidence"`** (always `v = 2`) is a completion evidence package. It is written by
+`action=complete` in the **same single append** as the completed `todo` row, so there is no
+state where a task is recorded complete but its evidence was lost. A write failure is
+surfaced to the model and the item is left open.
+
+| Field | Req | Meaning |
+|---|---|---|
+| `v` | yes | const `2` |
+| `ts` | yes | epoch ms; identical to the paired todo row |
+| `sid` | yes | session id |
+| `task` | yes | user-instruction index, same join key as v1 |
+| `item` | opt | work item the evidence belongs to (the just-completed item) |
+| `t` | yes | const `evidence` |
+| `textChars` | yes | body length in characters; recorded even when the body is suppressed |
+| `text` | opt | free-text evidence body, redacted; omitted when `PI_WORKFEED_CONTENT=0` |
+| `commit` | opt | example checkable field: commit hash; kept even in metadata-only mode |
+| `exitCode` | opt | example checkable field: test exit code; kept even in metadata-only mode |
+
+Machine contract: `schemas/workfeed-event-v2.schema.json`.
+
+**Consumer rules for v2 (in addition to §11):**
+
+13. **Accept `v ∈ {1, 2}`.** Compatibility reading spans parse → replay → aggregate → digest;
+    rejecting v2 lines would drop evidence and misstate every downstream digest.
+14. **Absence is neutral.** An item with no evidence line was simply *not collected*. It is
+    not a failed task, not an incomplete task, and not a compliance breach. Never put it in
+    a denominator.
+15. **Evidence is self-reported at completion and locked; it is a lead for verification, not
+    verification itself.** Do not emit a confidence score or the word "verified" from it —
+    the model that wrote the evidence is the same model whose work it describes. The digest
+    derives only coverage and externally-checkable leads (`commit`/`exitCode`); the consumer
+    decides what to trust.
+
+The body text is optional and is deliberately absent from the digest: it stays in the JSONL
+truth layer, where a consumer that wants it can read it (subject to the privacy mode in §3).

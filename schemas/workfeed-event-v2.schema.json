@@ -1,0 +1,21 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/Wren-Xin/pi-workfeed/schemas/workfeed-event-v2.schema.json",
+  "title": "pi-workfeed event line (schemaVersion 2 — evidence extension)",
+  "description": "Wire v2 adds exactly one event type, `evidence`, appended atomically with a completed todo row. All 11 original event types REMAIN wire v1 and are described by workfeed-event-v1.schema.json, which stays frozen. A single log legitimately mixes v1 and v2 lines; consumers must read both. Absence of an evidence line is a neutral state ('not collected'), never a failure or a compliance breach.",
+  "type": "object",
+  "required": ["v", "ts", "sid", "task", "t", "textChars"],
+  "properties": {
+    "v": { "const": 2, "description": "wire schema version — v2 lines are evidence only" },
+    "ts": { "type": "integer", "minimum": 0, "description": "epoch milliseconds; non-decreasing within a file" },
+    "sid": { "type": "string", "minLength": 1, "description": "session id, constant within a file" },
+    "task": { "type": "integer", "minimum": 0, "description": "1-based user-instruction index; 0 before the first prompt" },
+    "item": { "type": "integer", "minimum": 1, "description": "work item id this evidence belongs to (source-neutral); the item that just completed" },
+    "t": { "const": "evidence", "description": "event type — the only v2 type" },
+    "textChars": { "type": "integer", "minimum": 0, "description": "evidence body length in characters; recorded even in metadata-only mode (4B)" },
+    "text": { "type": "string", "maxLength": 3000, "description": "free-text evidence body; omitted when PI_WORKFEED_CONTENT=0 or when none was supplied" },
+    "commit": { "type": "string", "maxLength": 100, "description": "example checkable field: commit hash; kept even in metadata-only mode" },
+    "exitCode": { "type": "integer", "description": "example checkable field: test process exit code; kept even in metadata-only mode" }
+  },
+  "additionalProperties": true
+}
