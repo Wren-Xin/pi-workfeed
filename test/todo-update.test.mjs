@@ -2,6 +2,10 @@
 /**
  * action=update changes status only. Ids, text and accumulated timing survive,
  * which is what makes it the safe alternative to re-sending a whole list.
+ *
+ * E5: `completed` is terminal. This suite also pins that a completed item can
+ * neither be rolled back to pending nor reopened to in_progress — the guard that
+ * keeps a finished item from silently losing its locked completion.
  */
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -68,14 +72,18 @@ check("unresolved ids empty", updated.details.unresolvedIds, []);
 
 const unknown = await run({ action: "update", updates: [{ id: 1, status: "pending" }, { id: 99, status: "completed" }] });
 check("unknown id reported", unknown.details.unresolvedIds, [99]);
-check("known item still changed", unknown.details.todos[0].status, "pending");
+// E5: completed is terminal — a rollback attempt is refused and reported, not applied.
+check("completed item cannot be rolled back to pending", unknown.details.todos[0].status, "completed");
+check("locked id is reported", unknown.details.lockedIds, [1]);
 
 const empty = await run({ action: "update", updates: [] });
 check("empty updates rejected", empty.details.error, "empty updates");
 
-await run({ action: "update", updates: [{ id: 1, status: "in_progress" }] });
-const reopened = pi.entries.at(-1).d;
-check("reopened stretch", typeof reopened.todos[0].startedAt === "number" && reopened.todos[0].startedAt > 0, true);
+// E5: no reopening a completed item via update either.
+const reopenAttempt = await run({ action: "update", updates: [{ id: 1, status: "in_progress" }] });
+check("completed item cannot be reopened", reopenAttempt.details.todos[0].status, "completed");
+check("no stretch was opened on the locked item", reopenAttempt.details.todos[0].startedAt, undefined);
+check("reopen refusal is reported", reopenAttempt.details.lockedIds, [1]);
 
 console.log(failures === 0 ? "RESULT: PASS" : `RESULT: FAIL (${failures})`);
 process.exit(failures === 0 ? 0 : 1);
