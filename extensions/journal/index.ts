@@ -29,8 +29,9 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { fmtDur, type TodoItem, type TokenBuckets } from "./digest.ts";
+import { fmtDur, type TokenBuckets } from "./digest.ts";
 import { rebuildDigest, resumeState } from "./replay.ts";
+import * as sink from "./sink.ts";
 
 const SCHEMA_VERSION = 1;
 /** logs are sensitive: owner-only, best effort (Windows honours this partially) */
@@ -203,17 +204,6 @@ function textOf(result: unknown): string {
 		.join("\n");
 }
 
-function toTodoItems(snapshot: unknown): TodoItem[] {
-	const s = snapshot as { todos?: Array<{ id?: number; text?: string; status?: string; elapsedMs?: number; startedAt?: number }> } | undefined;
-	if (!s?.todos) return [];
-	const now = Date.now();
-	return s.todos.map((t, i) => {
-		const base = t.elapsedMs ?? 0;
-		const running = t.status === "in_progress" && t.startedAt ? base + Math.max(0, now - t.startedAt) : base;
-		return { id: t.id ?? i + 1, text: String(t.text ?? ""), status: String(t.status ?? "pending"), elapsedMs: running };
-	});
-}
-
 export default function (pi: ExtensionAPI) {
 	if (process.env.PI_WORKFEED_OFF === "1") return;
 
@@ -256,16 +246,11 @@ export default function (pi: ExtensionAPI) {
 	const write = (event: Record<string, unknown>) => {
 		if (!logPath) return;
 		events += 1;
-		const line = JSON.stringify({ v: SCHEMA_VERSION, ts: Date.now(), sid, task, ...(item ? { item } : {}), ...event });
-		try {
-			appendFileSync(logPath, line + "\n", { encoding: "utf8", mode: FILE_MODE });
-			restrict(logPath, FILE_MODE);
-		} catch (err) {
-			if (!warned) {
-				warned = true;
-				if (uiCtx?.hasUI) uiCtx.ui.notify(`workfeed: cannot write log: ${(err as Error).message}`, "error");
-			}
-		}
+		// The envelope baseline is journal-owned and mutates across events; mirror it
+		// on every write so v1 lines keep exactly the task/item they always carried.
+		sink.setEnvelope({ task, item });
+		// Ordinary rows keep the notify-once / never-throw policy, now owned by sink.
+		sink.write(event, SCHEMA_VERSION);
 	};
 
 	/** A session owns one log, wherever it was first written (date dirs are just filing). */
@@ -308,6 +293,14 @@ export default function (pi: ExtensionAPI) {
 	 * (`/new`, `/resume` inside a live process) and reuses an existing log across
 	 * days, so one session never splits into two date directories.
 	 */
+	/** Mirror the journal's mutable envelope baseline into the shared sink. */
+	const syncSink = () => {
+		sink.setContext({ sid, cwd, task, item, logPath, digestPath });
+		sink.setNotify((msg) => {
+			if (uiCtx?.hasUI) uiCtx.ui.notify(msg, "error");
+		});
+	};
+
 	const ensureFiles = (ctx: ExtensionContext) => {
 		const sessionId = ctx.sessionManager.getSessionId?.() || "unknown";
 		if (logPath && sessionId === sid) return;
@@ -318,6 +311,7 @@ export default function (pi: ExtensionAPI) {
 			if (existing) {
 				logPath = existing;
 				digestPath = existing.replace(/\.jsonl$/, ".digest.md");
+				syncSink();
 				return;
 			}
 			dir = join(ROOT, dayStamp());
@@ -331,9 +325,11 @@ export default function (pi: ExtensionAPI) {
 			taskCount = 0;
 			lastTaskMs = 0;
 			item = undefined;
+			syncSink();
 			announceOnce(ctx);
 		} catch {
 			logPath = undefined;
+			syncSink();
 		}
 	};
 
@@ -384,20 +380,11 @@ export default function (pi: ExtensionAPI) {
 	// ---- todo state arrives from the todo extension over the shared bus ----
 	// A `todo` line means "the list changed". Repeats are dropped here as well, so a
 	// noisy publisher (UI tick, duplicate extension instance) cannot inflate the log.
-	let lastTodoLine = "";
 	pi.events.on("workfeed:todo", (snapshot: unknown) => {
-		const snapshotItems = toTodoItems(snapshot);
-		item = snapshotItems.find((t) => t.status === "in_progress")?.id;
-		const items = snapshotItems.map((t) => ({
-			id: t.id,
-			status: t.status,
-			elapsedMs: t.elapsedMs,
-			...(CONTENT ? { text: stripSecrets(t.text).slice(0, 120) } : { textChars: t.text.length }),
-		}));
-		const line = JSON.stringify(items);
-		if (line === lastTodoLine) return;
-		lastTodoLine = line;
-		write({ t: "todo", rev: (snapshot as { rev?: number } | undefined)?.rev, items });
+		// The shared sink de-duplicates and writes the todo row, and hands back the
+		// in-progress item so the journal's attribution baseline stays in step.
+		item = sink.writeTodo(snapshot);
+		sink.setEnvelope({ item });
 	});
 
 	pi.on("session_start", async (event, ctx) => {
