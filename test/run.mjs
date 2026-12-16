@@ -26,6 +26,9 @@ const suites = [
 	{ file: "item-ids.test.mjs" },
 	{ file: "todo-update.test.mjs" },
 	{ file: "todo-guard.test.mjs" },
+	{ file: "evidence-flow.test.mjs" },
+	{ file: "evidence-write.test.mjs" },
+	{ file: "todo-complete.test.mjs" },
 	{ file: "args-redact.test.mjs" },
 	{ file: "args-redact.test.mjs", env: { PI_WORKFEED_ARGS: "full" } },
 ];
