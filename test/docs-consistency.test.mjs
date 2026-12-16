@@ -4,11 +4,12 @@
  * This one covers the *other* prose that people treat as contract: `docs/`, the bundled
  * skill, and the field-level wording inside the code and the machine schema.
  *
- * Three classes of drift kept showing up:
+ * Classes of drift kept showing up:
  *   - a doc pinned to a package line ("shipped with 0.2.x") that silently expires
  *   - docs describing a packaging surface that was removed (a `bin/` entry to check for)
  *   - `item` described as "the todo id" while the protocol defines it as a source-neutral
  *     work-item id — same key, two meanings, exactly the kind of thing a consumer misreads
+ *   - the docs index claiming an `ADR-WF` item count that the decision table has outgrown
  */
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
@@ -84,6 +85,15 @@ const schemaDoc = read("docs/schema.md");
 const statusLine = schemaDoc.match(/^\*\*Status:\*\*[^\n]*/m)?.[0] ?? "";
 check("protocol status names schemaVersion", /schemaVersion = \d+/.test(statusLine), true);
 check("protocol status does not name a package version", /0\.\d+\.\d+/.test(statusLine), false);
+
+// ---- 6. the docs index must not understate the decision log ----
+// It said "3 items" while the table held six. Count table rows, not prose: an ADR added to
+// the table without updating the index is invisible until someone reads both files.
+const decisions = read("docs/decisions/有效决策主表.md");
+const adrRows = [...decisions.matchAll(/^\|\s*ADR-WF-\d+\s*\|/gm)].length;
+const indexCount = Number(read("docs/README.md").match(/`ADR-WF`\s+(\d+)\s+items/)?.[1]);
+check("docs index ADR count matches the decision table", { indexCount, adrRows }, { indexCount: adrRows, adrRows });
+check("decision table has ADR rows to index", adrRows > 0, true);
 
 console.log(failures === 0 ? "RESULT: PASS" : `RESULT: FAIL (${failures})`);
 process.exit(failures === 0 ? 0 : 1);
