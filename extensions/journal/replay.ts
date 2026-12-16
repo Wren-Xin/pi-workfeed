@@ -23,6 +23,7 @@ import { readFileSync } from "node:fs";
 import {
 	buildDigest,
 	type DigestInput,
+	type EvidenceRecord,
 	type LogIntegrity,
 	type TaskStats,
 	type TodoItem,
@@ -87,11 +88,18 @@ const EVENT_TYPES = new Set([
 	"compact_failed",
 	"settle",
 	"shutdown",
+	// wire v2: completion evidence, appended atomically with a completed todo row
+	"evidence",
 ]);
 
-/** Envelope check from the protocol, kept here so a consumer can reuse it. */
+/**
+ * Envelope check from the protocol, kept here so a consumer can reuse it.
+ * R1: compatibility reading spans all four layers, so this reader accepts BOTH
+ * v=1 (the frozen original stream) and v=2 (evidence lines). Only the producer's
+ * write version is pinned; a log legitimately mixes the two.
+ */
 function envelopeError(e: Record<string, unknown>): string | null {
-	if (e.v !== 1) return `v=${String(e.v)} (this reader understands v=1)`;
+	if (e.v !== 1 && e.v !== 2) return `v=${String(e.v)} (this reader understands v=1 and v=2)`;
 	if (!Number.isInteger(e.ts) || (e.ts as number) < 0) return "ts is not a non-negative integer";
 	if (typeof e.sid !== "string" || e.sid.length === 0) return "sid is not a non-empty string";
 	if (!Number.isInteger(e.task) || (e.task as number) < 0) return "task is not a non-negative integer";
@@ -185,6 +193,9 @@ export function aggregate(
 
 	const tasks: TaskStats[] = [];
 	const tools: ToolRecord[] = [];
+	// Completion evidence (wire v2). Only submitted packages are collected here;
+	// no package for an item is a neutral absence, never a counted failure.
+	const evidenceRecords: EvidenceRecord[] = [];
 	// Item ids are unique for the whole session (protocol I2), so every snapshot can be
 	// *merged* instead of replacing the previous one. Taking only the last snapshot made a
 	// `clear` erase the timing of items that tool calls still reference.
@@ -258,6 +269,20 @@ export function aggregate(
 				for (const [id, it] of itemsById) if (!seen.has(id)) it.dropped = true;
 				break;
 			}
+			case "evidence": {
+				// One evidence package, appended in the same syscall as its completed
+				// todo row. Collect the length + checkable leads only; the body (if any)
+				// stays in the JSONL. No cross-item interpretation is attempted here.
+				evidenceRecords.push({
+					item: typeof e.item === "number" ? e.item : undefined,
+					textChars: typeof e.textChars === "number" ? e.textChars : 0,
+					...(typeof e.commit === "string" && e.commit ? { commit: e.commit } : {}),
+					...(typeof e.exitCode === "number" ? { exitCode: e.exitCode } : {}),
+					ts: e.ts ?? 0,
+					task: typeof e.task === "number" ? e.task : undefined,
+				});
+				break;
+			}
 			case "compact":
 				compaction.runs += 1;
 				break;
@@ -302,6 +327,14 @@ export function aggregate(
 		tasks,
 		tools,
 		todos: [...itemsById.values()],
+		...(evidenceRecords.length > 0
+			? {
+					evidence: {
+						records: evidenceRecords,
+						checkable: evidenceRecords.filter((r) => r.commit !== undefined || r.exitCode !== undefined).length,
+					},
+				}
+			: {}),
 		quality: {
 			started: startIds.size,
 			calls: tools.length,

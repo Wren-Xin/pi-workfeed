@@ -49,6 +49,30 @@ export interface TodoItem {
 }
 
 /**
+ * One completion evidence package, aggregated from `t:"evidence"` lines (wire v2).
+ * The body is intentionally NOT part of this record: the digest carries only a
+ * length and checkable leads. The full body, when present, stays in the JSONL.
+ */
+export interface EvidenceRecord {
+	/** work item the evidence was attached to */
+	item?: number;
+	/** body length in characters (metadata-only mode keeps just this) */
+	textChars: number;
+	commit?: string;
+	exitCode?: number;
+	ts: number;
+	task?: number;
+}
+
+/** Coverage of completion evidence — counts only packages that were actually submitted. */
+export interface EvidenceStats {
+	/** evidence packages collected in this session */
+	records: EvidenceRecord[];
+	/** packages carrying a commit hash or a test exit code */
+	checkable: number;
+}
+
+/**
  * What a replay could not use, and why. Skipping a bad line is acceptable;
  * skipping it silently is not — the digest has to state how much of the file it
  * could read, or a clean-looking digest hides a hole in the middle of history.
@@ -77,6 +101,8 @@ export interface DigestInput {
 	tasks: TaskStats[];
 	tools: ToolRecord[];
 	todos: TodoItem[];
+	/** completion evidence packages collected; absent when none were submitted */
+	evidence?: EvidenceStats;
 	/** how much of the raw stream the tables above actually cover */
 	quality?: {
 		/** calls that emitted a start line */
@@ -293,6 +319,37 @@ export function buildDigest(input: DigestInput): string {
 		lines.push("");
 		for (const t of failed) {
 			lines.push(`- ${t.name} · task ${t.task}${t.exitCode !== undefined ? ` · exit ${t.exitCode}` : ""} · ${new Date(t.ts).toISOString().slice(11, 19)}`);
+		}
+		lines.push("");
+	}
+
+	// ---- completion evidence ----
+	// Derived from the truth layer only. Counts submitted packages; an item with
+	// no evidence is NOT collected, which is a neutral state — not a failure, not
+	// an incomplete task, not a compliance breach. No score is computed: evidence is
+	// self-reported at completion and locked, so it is a lead for verification, not
+	// verification itself (a consumer must not read a number as "verified").
+	if (input.evidence && input.evidence.records.length > 0) {
+		const e = input.evidence;
+		lines.push("## completion evidence");
+		lines.push("");
+		lines.push(`- collected: ${e.records.length} evidence package${e.records.length === 1 ? "" : "s"}`);
+		lines.push(`- externally checkable: ${e.checkable}/${e.records.length} carry a commit hash or test exit code`);
+		lines.push(
+			"- note: self-reported at completion and locked; a lead for verification, not verification itself. Items without evidence are simply not collected — not failed, incomplete, or non-compliant.",
+		);
+		lines.push("");
+		lines.push("| item | evidence | checkable | recorded |");
+		lines.push("|---|---|---|---|");
+		for (const rec of e.records) {
+			const lead = rec.commit
+				? `commit ${clip(rec.commit, 16)}`
+				: rec.exitCode !== undefined
+					? `exit ${rec.exitCode}`
+					: "—";
+			lines.push(
+				`| ${rec.item ?? "—"} | ${rec.textChars} chars | ${lead} | ${new Date(rec.ts).toISOString().slice(11, 19)} |`,
+			);
 		}
 		lines.push("");
 	}
