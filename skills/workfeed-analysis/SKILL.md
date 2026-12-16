@@ -1,19 +1,24 @@
 ---
 name: workfeed-analysis
-description: Read pi-workfeed output and explain where a session's time, tokens and failures went. Use when the user asks why a run was slow, where the time went, which tool calls failed or repeated, how long todo items took, or asks for workflow tuning advice based on session logs.
+description: Read pi-workfeed output and explain where a session's time, tokens and failures went. Use when the user asks why a run was slow, where the time went, which tool calls failed or repeated, how long todo items took, asks for workflow tuning advice based on session logs, or asks whether a task was really completed and whether there is checkable evidence for it.
 ---
 
 # workfeed-analysis
 
 `pi-workfeed` records a session as two files. Read them in this order and never the other
-way round.
+way round: start with the digest, drill into the JSONL only to test a specific claim.
+
+Two layers: `## Analysis criteria` is the judgement framework (what to decide, at what
+threshold); everything after it is the data handbook (how to read the numbers). They share
+one log and one set of definitions — do not invent metrics in the criteria layer or repeat
+the procedure there.
 
 ## Where the files are
 
 ```text
 ${PI_WORKFEED_DIR:-~/.pi/agent/logs}/<YYYY-MM-DD>/
 ├── workfeed-<sid>.digest.md     start here
-└── workfeed-<sid>.jsonl        drill down here, filtered
+└── workfeed-<sid>.jsonl         drill down here, filtered
 ```
 
 `/workfeed` prints both paths for the current session. The digest is derived data: it may
@@ -27,72 +32,152 @@ directory: the package root is two levels up. Read `../../docs/schema.md` before
 fields, and resolve any other package path the same way — do not look for these files under
 the user's project.
 
+---
+
+## Analysis criteria
+
+Four judgements in order. 01 picks the path; 02 and 04 are shared; 03 forks. Pass the
+`data quality` and `completion evidence` gates below before asserting anything.
+
+`01 Completion → 02 Observation → 03 Inference (main) / 03′ Deep review (branch) → 04 Hypothesis`
+
+### 01 — Completion: is the task done?
+
+- Classify as **completed / partially completed / not completed / cannot determine**.
+- Never judge completion on the Agent's self-report alone. Every piece of evidence is **partial**:
+  passing tests, a commit, exit code 0, or later feedback each show only one narrow fact (tests
+  ran / code changed / a command exited / the user reacted) — none alone establishes that all
+  requirements are met, that a change is correct, or that the whole task is done. Evidence must
+  be tied to a specific requirement; **completion is a composite judgement, not evidence counting**.
+- An evidence package is self-reported at completion then locked: a checkable **lead**, not
+  verification. No package = **not collected** (neutral — not failure, not incompleteness).
+- Route: `completed` → 03; partial / not completed → 03′; cannot determine → try 03′, else say so.
+
+### 02 — Observation: what did the user ask for?
+
+Two input classes, identical schema (`t:"prompt"`), split **by position, never by field**: the
+**initial prompt** (task T, before its `settle`) defines the original requirement; **post-
+completion prompts** (task T+1…, after that `settle`) signal whether the work landed —
+corrections, "wrong / missed". Judge "what was wanted" and omission from the initial prompt
+only; use later prompts for true-completion and 03′. Separate explicit requirements, implicit
+constraints, and work the Agent added. Content off (`PI_WORKFEED_CONTENT=0`) → only `chars`
+for both → content cannot be judged → say "cannot determine".
+
+### 03 — Inference: was the time long for the work? (main line)
+
+Compare task category and workload against the baselines below; cite source and scope.
+**Magnitude only.** These external figures are `first edit → push`; the log's `settle.taskMs`,
+`turn.end.durMs`, `tool.end.durMs` and `todo.items[].elapsedMs` are **different measures** —
+`elapsedMs` even mixes agent and human time. Do not call any log metric "hands-on time", do not
+derive "this should have taken N minutes" from an external median, and if no comparable basis
+can be established → "cannot determine". Longer time ≠ inefficiency: check maturity and exclude
+review wait (see METR anchor).
+
+### 03′ — Deep review: why was it not completed? (branch)
+
+Attribute only with concrete log lines; no guesswork:
+
+- **Misrepresentation** — self-report contradicts the record (failed tests, no commit/exit, a
+  later prompt saying "not done / wrong"). A **lead** such as "writes to the same path after
+  done" is not sufficient on its own: it may be a follow-up fix, a new requirement, or normal
+  iteration. Confirm whether the later work corrected a defect in the original task; if that
+  cannot be confirmed → "cannot determine". Say "self-report contradicts the record", not a
+  motive claim. No package ≠ misrepresentation.
+- **Ambiguous requirement** — the *initial prompt* was vague or lacked acceptance criteria,
+  or a later prompt clarifies something never specified. Not "the model misread".
+- **Omission** — an explicit item in the *initial prompt* has **no observable evidence of
+  completion**. Keep three states distinct: no todo = work was not structurally tracked; todo
+  not `completed` = tracked but status unfinished; requirement unmet = the real omission. Todo
+  presence is only secondary — a task can satisfy a requirement with no todo at all.
+- Boundary: original request met + later prompt only adds a new requirement = **new task**, not
+  a prior-task failure. Outside these three, or insufficient evidence → "cannot determine".
+
+### 04 — Hypothesis: what could be improved?
+
+**A finding is not a confirmed hypothesis.** "bash is 70% of tool time" shows where time went,
+not that bash calls should be cut — first check whether they are necessary, repeated, or
+mergeable. Form hypotheses from observation; run a lightweight sanity check; drop baseless or
+illogical ones. Advice by finding: misrepresentation → verification gate / require commit-exit;
+ambiguous → clarify acceptance criteria before starting; omission → make todo cover explicit
+items, cross-check before completing; slow main line → dominant tool / retry storm / stall.
+Return the final decision to the user.
+
+### Temporary external baselines (for 03)
+
+JetBrains IDE-DAT 2026-03: **first edit → push**, excluding review / planning / CI. Edit
+events are a size proxy, not LOC. Magnitude only.
+
+| Bucket (edits) | Typical task | Median hands-on |
+|---|---|---|
+| S · 1–5 | small fix, single file | 10.1–11.0 min |
+| M · 6–15 | feature / bug fix | 31.6–38.8 min |
+| L · 16–40 | cross-file feature | 1.69–2.27 h |
+
+Global median 34.7 min — long tail. **Counterexample (show with the table):** METR 2025 RCT —
+experienced maintainers using AI in mature repos were **19% slower**. These medians are a
+magnitude reference only: they do not support a reliable "significantly long" threshold, and
+the figures are not comparable to any single log metric (see 03).
+
+---
+
 ## Read `## data quality` first — it decides how strong your claims may be
 
-The digest opens with a `## data quality` section. It is not boilerplate: it states what the
-recording *failed to capture*, and every conclusion downstream inherits those limits. Read
-it before the tables, then carry its numbers into your wording.
+The digest opens with a `## data quality` section: it states what the recording *failed to
+capture*, and every conclusion downstream inherits those limits. Read it before the tables,
+carry its numbers into your wording, and if a section you need is missing, say what you cannot
+separate rather than implying a clean number.
 
 | Line | How it constrains what you may say |
 |---|---|
-| `item attribution: N/M calls carry an item (P%)` | This is the share of tool time you can attribute to work items. Above ~80%, per-item claims are safe. Below ~50%, say "the log attributes only P% of calls to items, so per-item shares are indicative, not exact" — and do not rank items against each other as if the numbers were complete. |
-| `task coverage: K/N prompts have a settle` | Prompts without a settle were killed, crashed, or are still running. Their duration and tokens are **unknown, not zero**. Never sum tasks to a session total when `K < N`; say the total covers only the settled ones. |
-| `tool calls: N finished, U started without an end line` | `U` calls were cut off. Their time is missing from every tool total. When a tool looks cheap but has cut-off calls, say the evidence is partial. |
-| `token totals: K/N tasks report a non-zero total` | Some endpoints report no totals. When `K < N`, report input/output separately and do not present a summed total as complete. |
-| `log integrity: N lines, D dropped, X of unknown type` | The digest was built on a log with damage. See below. |
+| `item attribution: N/M calls carry an item (P%)` | Share of tool time attributable to work items. Above ~80%, per-item claims are safe. Below ~50%, say "the log attributes only P% of calls to items, so per-item shares are indicative, not exact" — do not rank items as if complete. |
+| `task coverage: K/N prompts have a settle` | Prompts without a settle were killed, crashed, or still running: their duration and tokens are **unknown, not zero**. When `K < N`, do not sum tasks to a session total; say the total covers only settled ones. |
+| `tool calls: N finished, U started without an end line` | `U` calls were cut off; their time is missing from every tool total. When a tool looks cheap but has cut-off calls, say the evidence is partial. |
+| `token totals: K/N tasks report a non-zero total` | Some endpoints report no totals. When `K < N`, report input/output separately; do not present a summed total as complete. |
+| `log integrity: N lines, D dropped, X of unknown type` | The digest was built on a damaged log — see the rule below. |
 
-If a section you need is shaped by a missing line (e.g. no `task coverage` line because the
-log predates it), say what you cannot separate instead of implying a clean number.
+If `log integrity` reports `D > 0` dropped lines (or `corrupt lines` / `rejected line N`),
+state the count and line numbers **before** the analysis, mark affected figures as a lower
+bound, and call ordering-based conclusions (first failure, retry sequence) near them
+approximate. `X of unknown type` is forward-compatibility, not damage — ignore it unless a
+conclusion depends on it. Quote every percentage with its own denominator (`2/3`, `67%`);
+never recompute one from a different population.
 
-### When the log is damaged
+## Completion evidence — read alongside `data quality`
 
-`log integrity` is present on every digest. If it reports `D > 0` dropped lines, or lists
-`corrupt lines` / `rejected line N: reason`, then:
+`data quality` = how much the recorder captured; this = how much supports calling work
+complete. The digest gives a package count, how many carry a checkable lead (commit / exit
+code), and a per-item table — no score, never "verified":
 
-1. **Report the damage before the analysis**, in one sentence: how many lines were dropped,
-   where (line numbers), and what that means for ordering near them.
-2. Then analyse, and mark the affected claims: "tool totals exclude the dropped lines, so the
-   figures are a lower bound".
-3. Never present an ordering-based conclusion (first failure, last call, retry sequence)
-   around a dropped line without saying it is approximate.
-
-Unknown event types (`X of unknown type`) are forward-compatibility, not damage: they are
-kept and marked, they do not enter the aggregates, and you may ignore them unless a
-conclusion depends on them.
-
-If the digest's integrity line reports dropped lines, or you rebuilt from a log where
-`hasDamage(integrity)` is true, the first line of your answer is the damage statement — not
-the headline number. A tidy conclusion over a damaged log is worse than a hedged one.
-
-### Denominator discipline
-
-Every percentage in the digest names its own denominator (`2/3`, `67%`). Quote both. Do not
-recompute a percentage from a different population — a "70% of time in bash" computed from a
-partial `item attribution` share is a new number with a new, unstated denominator.
+- Packages are self-reported at completion then locked: a lead to check, not a result.
+- No package = not collected (neutral). Never use it alone for a misrepresentation finding.
+- Content off → only `textChars`; commit / exit stay — checkability is the point.
+- For 01, report "how many completed items left a checkable trace", not a confidence score.
 
 ## Procedure
 
-1. **Read `## data quality`, then the digest.** Quality decides the strength of every claim
-   (see above). The digest already holds the task table, tool rollup, slowest calls, last
-   failures and per-item todo timing with shares. Most questions are answered here.
-   Items marked `dropped` were removed from the list by `clear`; their timing is still
-   evidence of work that happened, so include them when accounting for time.
-2. **Form a hypothesis with a number attached.** "bash accounts for 70% of tool time",
-   "item #3 took 40% of the run", "the last three failures share exit code 2".
+1. **Read `## data quality`, then the digest.** It decides the strength of every claim. The
+   digest already holds the task table, tool rollup, slowest calls, last failures and per-item
+   todo timing with shares; most questions are answered here. Items marked `dropped` were
+   removed by `clear`, but their timing is still evidence of work — include it.
+2. **Run 01–04 above**, noting which path 01 selected. Form a hypothesis with a number attached:
+   "bash accounts for 70% of tool time", "item #3 took 40% of the run", "the last three failures
+   share exit code 2".
 3. **Drill down only to test it.** Filter the JSONL, never page through it:
 
    ```bash
-   grep '"t":"tool"' workfeed-*.jsonl | grep '"phase":"end"' | grep '"isError":true'
-   grep '"t":"tool"' workfeed-*.jsonl | grep '"name":"bash"' | grep '"durMs"'
+   grep '"t":"tool"'  workfeed-*.jsonl | grep '"phase":"end"' | grep '"isError":true'
+   grep '"t":"tool"'  workfeed-*.jsonl | grep '"name":"bash"' | grep '"durMs"'
    grep '"t":"todo"'  workfeed-*.jsonl | tail -3
+   grep '"t":"prompt"' workfeed-*.jsonl        # split the two input classes by task/settle
+   grep '"t":"evidence"' workfeed-*.jsonl
    ```
 
    To attribute work, filter by `task` (user instruction) or `item` (work item id — opaque,
-   usually a todo id, but any provider may supply it).
-4. **Report evidence, then advice.** Every claim names its source: `digest`, or the event
-   type and count you filtered. Do not average, extrapolate or round-trip numbers the log
-   does not contain. Where a quality line capped the evidence, name that cap in the same
-   sentence as the claim.
+   usually a todo id, but any provider may supply it). To split 02's inputs, find the target
+   task's `settle`: prompts before it are initial, prompts after it are post-completion.
+4. **Report evidence, then advice.** Every claim names its source (`digest`, or the event type
+   and count filtered). Do not average, extrapolate or round-trip numbers the log lacks; name
+   any quality cap in the same sentence as the claim.
 
 ## Measurement definitions (do not improvise)
 
@@ -106,11 +191,10 @@ partial `item attribution` share is a new number with a new, unstated denominato
 | tokens | `turn.end.usage` | provider-reported usage |
 | cost | — | **not recorded**; self-hosted endpoints report 0. Price tokens yourself or say "cost unknown" |
 
-If the session has no `settle` event yet (still running), say so instead of reporting a
-partial task as complete. If `task coverage` shows prompts without a settle, that is the
-same rule applied to individual tasks: their absence from the task table means *unknown*,
-never *zero*, and their tool calls still appear in the rollup — which is why the totals can
-exceed the sum of listed tasks. Explain that gap rather than smoothing it away.
+If the session has no `settle` yet (still running), say so instead of reporting a partial task
+as complete. A prompt without a settle is the same rule per task: absent from the task table
+means *unknown*, never *zero*; its tool calls still appear in the rollup, which is why totals
+can exceed the sum of listed tasks. Explain that gap rather than smoothing it away.
 
 ## Patterns worth naming
 
@@ -131,12 +215,14 @@ Look for these before recommending anything generic:
 
 ## Output shape
 
-1. One or two sentences of answer, with the headline number.
-2. Evidence bullets: `digest` table or filtered event counts, each carrying the quality
-   caveat that applies (attribution share, unsettled tasks, dropped lines).
-3. Advice as 2–3 concrete, falsifiable changes ("fold the three `read` calls on
-   `src/pipeline.py` into one"), not principles.
-4. State what the log does **not** tell you (cost, human idle time, model-side latency).
+1. State the 01 classification first, with the headline number and any damage statement.
+2. Evidence bullets: `digest` table or filtered event counts, with the applicable quality
+   caveat (attribution share, unsettled tasks, dropped lines).
+3. Branch (03′): name the attribution with the concrete lines supporting it, or "cannot
+   determine". Main line: magnitude comparison with its baseline.
+4. Advice as 2–3 concrete, falsifiable changes, and return the final decision to the user.
+5. State what the log does **not** tell you (cost, human idle time, model-side latency,
+   whether a lead was actually checked).
 
 Never publish a conclusion that needs data absent from the log without labelling it as a
 guess.
