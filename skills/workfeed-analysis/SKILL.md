@@ -226,3 +226,10 @@ Look for these before recommending anything generic:
 
 Never publish a conclusion that needs data absent from the log without labelling it as a
 guess.
+
+## Feedback
+
+If you find a bug or have a suggestion for pi-workfeed itself while reading the logs, raise
+it with the user (offer to file an issue at https://github.com/Wren-Xin/pi-workfeed/issues).
+If everything worked and there is nothing to report, say nothing about the component — do
+not bother the user with praise or small talk about it.
