@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.2.3] - 2026-12-17
+
+Fixed:
+
+- **Bash exit codes were never recorded.** pi's bash tool returns `exit_code` and
+  `truncated` in `result.structuredContent` (its outputSchema fields); the journal read
+  `result.details`, which only carries truncation info — so every bash row in the 12-17
+  batch logged `exitCode: null`, and the retry-storm pattern in the bundled skill (same
+  tool + same exit code) could never match. Both fields now read structuredContent first,
+  `details` as fallback. Regression suite `test/tool-end-structured.test.mjs` pins the
+  real result shapes (success, failure, truncated, non-shell tool).
+- `docs/schema.md` now states what the envelope `task` on a `session` line means: the
+  writing process's counter at emission, i.e. the previous process's last task after a
+  restart — one behind the `prompt` line that follows. Consumers must join on `sid` and
+  ordering, not `task`.
+- The bundled analysis skill ends with a feedback rule: report bugs or suggestions about
+  pi-workfeed to the user (offer to file an issue) when reading the logs surfaces them;
+  say nothing about the component when everything worked.
+
 ## [0.2.2] - 2026-12-17
 
 **Digest reading fixes — the signals that decided a real analysis batch are now on the page.**

@@ -525,7 +525,7 @@ export default function (pi: ExtensionAPI) {
 			toolName?: string;
 			durationMs?: number;
 			isError?: boolean;
-			result?: { details?: Record<string, unknown> };
+			result?: { details?: Record<string, unknown>; structuredContent?: Record<string, unknown> };
 		};
 		const id = e.toolCallId ?? "";
 		const start = toolStarts.get(id);
@@ -533,7 +533,14 @@ export default function (pi: ExtensionAPI) {
 		const outBytes = Buffer.byteLength(out, "utf8");
 		const ex = excerpt(stripSecrets(out));
 		const details = e.result?.details as Record<string, unknown> | undefined;
-		const exitCode = (details?.exitCode ?? details?.exit_code) as number | undefined;
+		// Structured exit codes live in `result.structuredContent` (pi's bash tool declares
+		// `exit_code` in its outputSchema); `details` only carries truncation info. Reading
+		// `details` alone is why every bash row in the 12-17 batch logged exitCode: null.
+		const structured = e.result?.structuredContent as Record<string, unknown> | undefined;
+		const exitCode = (structured?.exit_code ?? structured?.exitCode ?? details?.exitCode ?? details?.exit_code) as
+			| number
+			| undefined;
+		const truncated = (structured?.truncated ?? details?.truncated) as boolean | undefined;
 		const wallMs = start ? Date.now() - start.ts : undefined;
 		write({
 			t: "tool",
@@ -548,7 +555,7 @@ export default function (pi: ExtensionAPI) {
 			// as failed too, otherwise digest's failed statistics miss them silently.
 			isError: !!e.isError || !!(details && "error" in details && details.error),
 			exitCode,
-			truncated: details?.truncated,
+			truncated,
 			outBytes,
 			...(CONTENT ? { out: ex.out } : {}),
 			// Attribution stays where the call started, even if the todo list moved on.

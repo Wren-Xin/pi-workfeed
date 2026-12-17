@@ -30,6 +30,7 @@ const suites = [
 	{ file: "evidence-write.test.mjs" },
 	{ file: "todo-complete.test.mjs" },
 	{ file: "sink-isolated-graphs.test.mjs" },
+	{ file: "tool-end-structured.test.mjs" },
 	{ file: "args-redact.test.mjs" },
 	{ file: "args-redact.test.mjs", env: { PI_WORKFEED_ARGS: "full" } },
 ];
