@@ -34,6 +34,15 @@ Added:
 - Tests: `test/evidence-flow.test.mjs`, `test/evidence-write.test.mjs`,
   `test/todo-complete.test.mjs`, `test/digest-evidence.test.mjs`.
 
+Changed:
+
+- **Facade wording.** README's intro (English and 中文) and the `package.json` description now lead
+  with "an evidence layer for the pi coding agent": attributed, model-readable evidence of what the
+  agent did. This reverses the deliberate observability-first wording of 0.1.4, because this release's
+  completion evidence and task/item attribution make "evidence" the accurate category. Mentions of
+  telemetry and observability kept for contrast (the OpenTelemetry comparison, pi 1.7.0's
+  telemetry removal) are left as-is.
+
 ## [0.1.4] - 2026-12-13
 
 **A lighter install.** A fresh `pi install` is now tens of kilobytes instead of 1.5 MB. The

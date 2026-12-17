@@ -4,9 +4,9 @@
 [![npm version](https://img.shields.io/npm/v/pi-workfeed.svg)](https://www.npmjs.com/package/pi-workfeed)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/Wren-Xin/pi-workfeed/blob/main/LICENSE)
 
-Workflow telemetry for the [pi](https://pi.dev) coding agent. pi-workfeed records what the agent did during a session, in a form a model can read and reason about, so answers to "where did this task's time go" or "why was this run slow" come from recorded evidence instead of impressions.
+An evidence layer for the [pi](https://pi.dev) coding agent. pi-workfeed records what the agent did in a session and pins every tool call, token count and todo timing to the task and work item it belongs to, in a form the model can read and reason about, so answers to "where did this task's time go" or "why was this run slow" come from recorded evidence instead of impressions.
 
-中文简介：pi-workfeed 是 pi 编码 agent 的工作流记录扩展。它把任务、工具调用、token 和待办耗时写进本地 JSONL 日志，并派生一份模型可读的摘要（digest），用来回答「这次任务的时间花在哪、哪次调用慢」。每次会话在日志目录下产出两个文件：JSONL 日志和 digest。默认会记录提示词与工具输出，设 `PI_WORKFEED_CONTENT=0` 可只留元数据。安装与用法见文末[中文速用](#中文速用)。
+中文简介：pi-workfeed 是 pi 编码 agent 的工作流证据层。它把任务、工具调用、token 和待办耗时按所属的任务和工作项归因，写进本地 JSONL（追加式证据流），并派生一份模型自己可读的摘要（digest），用来回答「这次任务的时间花在哪、哪次调用慢」，让结论落在记下的证据上，不靠印象。每次会话在日志目录下产出两个文件：JSONL 和 digest。默认会记录提示词与工具输出，设 `PI_WORKFEED_CONTENT=0` 可只留元数据。安装与用法见文末[中文速用](#中文速用)。
 
 The package has three pieces:
 

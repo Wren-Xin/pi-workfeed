@@ -1,7 +1,7 @@
 {
   "name": "pi-workfeed",
   "version": "0.2.0",
-  "description": "Observability for the pi coding agent: an append-only JSONL record of tool calls and todo timing attributed to tasks, plus a digest the model can read",
+  "description": "An evidence layer for the pi coding agent: tool calls, token use and todo timing attributed to each task in an append-only JSONL, plus a digest the model itself reads",
   "keywords": [
     "pi-package",
     "pi",
@@ -9,8 +9,9 @@
     "coding-agent",
     "jsonl",
     "workflow",
-    "telemetry",
-    "observability"
+    "observability",
+    "evidence",
+    "attribution"
   ],
   "license": "MIT",
   "author": "Wren-Xin",
