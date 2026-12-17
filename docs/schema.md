@@ -140,6 +140,12 @@ Emitted on `session_start` (startup, resume, `/new`, fork).
 A file MAY contain several `session` lines (one per process). Consumers MUST NOT treat a
 second `session` line as a new session: `sid` is the session identity.
 
+Its envelope `task` is the writing process's counter at emission time, i.e. the **last
+task of the previous process** after a restart (0 on a fresh session). It therefore
+differs by one from the `prompt` line that follows it — the counter increments on that
+prompt — and consumers MUST NOT join `session` to `prompt` on `task`; join on `sid` and
+ordering instead.
+
 ### `prompt`
 
 | Field | Type | Req | Notes |
