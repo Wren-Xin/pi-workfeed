@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.2.0]
+## [0.2.0] - 2026-12-17
 
 Breaking (wire v2, v1 stays frozen and coexists):
 
