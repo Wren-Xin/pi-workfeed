@@ -158,34 +158,36 @@ File names are prefixed `workfeed-` so this logger never collides with another e
 
 ### What the digest looks like
 
-One real session: three prompts, seven tool calls, one failed bash, one todo list that was partly cleared. Rebuilt offline from the JSONL; session id and paths shortened, nothing else edited:
+One real session: three prompts, seven tool calls, one failed bash, one todo list that was partly cleared. Rebuilt offline from the JSONL; session id and paths shortened, and the sample has been updated to the current digest format:
 
 ```text
 # workfeed digest
 
-> derived from workfeed-<sid>.jsonl at 2026-11-10T10:36:44.368Z — regenerate, do not hand-edit.
+> derived from workfeed-<sid>.jsonl — covers events through 2026-11-10T10:36:44.368Z (43 lines; if the JSONL has more, this digest is stale — rebuild it). Regenerate, do not hand-edit.
 
 - session: <sid>
 - date: 2026-11-10
 - model: deepseek-flash (deepseek)
 - cwd: <…>/proj
 - events: 43
+- cost: not recorded — the endpoints seen reported no usage cost
 
 ## data quality
 
 - tool calls: 7 finished
 - item attribution: 4/7 calls carry an item (57%)
 - token totals: 3/3 tasks report a non-zero total
+- completion evidence: 0 packages (nothing was submitted; absence is neutral, not a failure)
 - task coverage: 3/3 prompts have a settle
 - compaction: 0 completed, 0 failed, 1 skipped — skipped: Compaction failed: Nothing to compact (session too small)
 
-## tasks (3, wall clock 6.9s)
+## tasks (3, task time sum 6.9s; first prompt → last settle 7.4s)
 
-| # | time | turns | tools | tokens | status |
-|---|---|---|---|---|---|
-| 1 | 3.1s | 3 | 4 | 9.8k in / 286 out / 10.1k total | ok |
-| 2 | 2.5s | 2 | 2 | 7.3k in / 249 out / 7.5k total | ok |
-| 3 | 1.3s | 2 | 1 | 7.8k in / 44 out / 7.8k total | ok |
+| # | time | model | turns | turn time | tools | tokens | status |
+|---|---|---|---|---|---|---|---|
+| 1 | 3.1s | deepseek-flash | 3 | 2.9s | 4 | 9.8k in / 286 out / 10.1k total | ok |
+| 2 | 2.5s | deepseek-flash | 2 | 2.3s | 2 | 7.3k in / 249 out / 7.5k total | ok |
+| 3 | 1.3s | deepseek-flash | 2 | 1.2s | 1 | 7.8k in / 44 out / 7.8k total | ok |
 
 ## tools (7 calls, 1 failed)
 
@@ -206,7 +208,7 @@ slowest calls
 
 last failures
 
-- bash · task 2 · 10:36:41
+- bash · task 2 · 10:36:41Z
 
 ## todo items (3)
 
@@ -215,8 +217,10 @@ last failures
 | id | status | elapsed | share | text |
 |---|---|---|---|---|
 | 1 | completed · dropped | 2.5s | 100% | probe todo timing |
-| 2 | in_progress · dropped | 0s | 0% | run a command |
-| 3 | pending · dropped | 0s | 0% | edit a file |
+| 2 | in_progress · dropped | — | 0% | run a command |
+| 3 | pending · dropped | — | 0% | edit a file |
+
+_elapsed is wall-clock time while the item was in_progress — model, tool and human wait all count, and it may span several tasks. A "—" row had no measured in_progress interval (typically a batch status flip), not zero work._
 ```
 
 How to read each block, in order:
@@ -306,7 +310,8 @@ Path handling is portable (`os.homedir()` + `path.join`, no separators assumed);
 
 ## Roadmap
 
-- v0.2.1 (this) — bug fix: `workfeed_todo action=complete` works in real pi runs (the shared sink is now a process-wide singleton) and tool failures reported via `details.error` are counted as failures
+- v0.2.2 (this) — digest reading fixes: per-task model and turn time, error turns counted, cache hits split out of fresh input, restart overlap flagged, staleness stated in the header, todo elapsed scoped
+- v0.2.1 — bug fix: `workfeed_todo action=complete` works in real pi runs (the shared sink is now a process-wide singleton) and tool failures reported via `details.error` are counted as failures
 - v0.2.0 — completion evidence (wire v2), evidence-aware todo, terminal completion state, and the four-criteria analysis framework in the bundled skill
 - v0.1.4
 - v0.1.3

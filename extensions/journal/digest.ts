@@ -23,6 +23,14 @@ export interface TaskStats {
 	tools: number;
 	tokens: TokenBuckets;
 	aborted: boolean;
+	/** sum of turn.end durMs for this task: where the wall clock actually went */
+	turnMs?: number;
+	/** turn.end rows with outcome=error (the wire records no reason — see the JSONL) */
+	errorTurns?: number;
+	/** wall time spent inside those error turns */
+	errorMs?: number;
+	/** model the task's turns ran on (from turn.start rows; a mid-task switch is not visible per turn) */
+	model?: string;
 }
 
 export interface ToolRecord {
@@ -37,6 +45,8 @@ export interface ToolRecord {
 	isError: boolean;
 	exitCode?: number;
 	outBytes?: number;
+	/** first line of the output (content mode only) — one-glance context for failures */
+	outFirst?: string;
 }
 
 export interface TodoItem {
@@ -96,6 +106,8 @@ export interface DigestInput {
 	generatedAt: number;
 	model?: string;
 	provider?: string;
+	/** models seen on turn.start rows, in first-seen order (switch points matter) */
+	modelsSeen?: string[];
 	cwd: string;
 	events: number;
 	tasks: TaskStats[];
@@ -103,6 +115,15 @@ export interface DigestInput {
 	todos: TodoItem[];
 	/** completion evidence packages collected; absent when none were submitted */
 	evidence?: EvidenceStats;
+	/** prompt→settle timeline facts: task-time sum vs real span, and overlapping pairs */
+	timeline?: {
+		/** first prompt → last settle, ms; undefined when either endpoint is missing */
+		spanMs?: number;
+		/** settled-task interval pairs that overlap in wall clock */
+		overlaps: Array<{ a: number; b: number; ms: number }>;
+	};
+	/** cost is unknown when the log carries tokens but no endpoint ever reported one */
+	costNote?: string;
 	/** how much of the raw stream the tables above actually cover */
 	quality?: {
 		/** calls that emitted a start line */
@@ -165,7 +186,11 @@ const clip = (text: string, n: number): string => (text.length <= n ? text : tex
 const fmtTokens = (t: TokenBuckets): string => {
 	if (!t || t.total === 0) return "0";
 	const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
-	return `${k(t.input + t.cacheRead + t.cacheWrite)} in / ${k(t.output)} out / ${k(t.total)} total`;
+	const cached = t.cacheRead + t.cacheWrite;
+	// "in" used to fold cacheRead in, so 145k fresh input and 145k + 4M cache hits read
+	// the same. Fresh input is the number that costs prefill time; cache hits are the
+	// number that says the endpoint is doing its job. They must not share a column.
+	return `${k(t.input)} in${cached > 0 ? ` (+${k(cached)} cached)` : ""} / ${k(t.output)} out / ${k(t.total)} total`;
 };
 
 /** Slowest tool calls, in duration order (monotonic duration wins over wall clock). */
@@ -197,13 +222,23 @@ export function buildDigest(input: DigestInput): string {
 
 	lines.push("# workfeed digest");
 	lines.push("");
-	lines.push(`> derived from workfeed-${input.sid}.jsonl at ${new Date(input.generatedAt).toISOString()} — regenerate, do not hand-edit.`);
+	const coverLines = input.quality?.integrity?.lines;
+	lines.push(
+		`> derived from workfeed-${input.sid}.jsonl — covers events through ${new Date(input.generatedAt).toISOString()}${coverLines ? ` (${coverLines} lines; if the JSONL has more, this digest is stale — rebuild it)` : ""}. Regenerate, do not hand-edit.`,
+	);
 	lines.push("");
 	lines.push(`- session: ${input.sid}`);
 	lines.push(`- date: ${input.date}`);
-	lines.push(`- model: ${input.model ?? "?"}${input.provider ? ` (${input.provider})` : ""}`);
+	// A mid-session /model switch used to be invisible: the header kept one model and the
+	// slowest task's latency got attributed to the wrong one. turn.start rows know better.
+	if (input.modelsSeen && input.modelsSeen.length > 1) {
+		lines.push(`- models: ${input.modelsSeen.join(" → ")} (${input.modelsSeen.length - 1} switch)`);
+	} else {
+		lines.push(`- model: ${input.model ?? "?"}${input.provider ? ` (${input.provider})` : ""}`);
+	}
 	lines.push(`- cwd: ${input.cwd}`);
 	lines.push(`- events: ${input.events}`);
+	if (input.costNote) lines.push(`- ${input.costNote}`);
 	lines.push("");
 
 	// ---- data quality: what the tables below cannot tell you ----
@@ -220,6 +255,14 @@ export function buildDigest(input: DigestInput): string {
 			lines.push("- task tracking: no task list was recorded in this session — item attribution is unavailable");
 		}
 		lines.push(`- token totals: ${q.tasksWithTokens}/${tasks.length} tasks report a non-zero total`);
+		const errTurns = tasks.reduce((a, t) => a + (t.errorTurns ?? 0), 0);
+		const errMs = tasks.reduce((a, t) => a + (t.errorMs ?? 0), 0);
+		if (errTurns > 0) {
+			lines.push(`- error turns: ${errTurns} · ${fmtDur(errMs)} total · cause not recorded by the wire (see the JSONL turn rows)`);
+		}
+		if (tasks.length > 0 && (!input.evidence || input.evidence.records.length === 0)) {
+			lines.push("- completion evidence: 0 packages (nothing was submitted; absence is neutral, not a failure)");
+		}
 		if (q.prompts !== undefined) {
 			const open = q.unsettled ?? 0;
 			lines.push(
@@ -270,18 +313,33 @@ export function buildDigest(input: DigestInput): string {
 
 	// ---- tasks ----
 	const totalMs = tasks.reduce((a, t) => a + t.ms, 0);
-	lines.push(`## tasks (${tasks.length}, wall clock ${fmtDur(totalMs)})`);
+	const span = input.timeline?.spanMs;
+	// The old "wall clock" label invited readers to sum taskMs across a restart overlap;
+	// the sum and the real span are now both stated, and an overlap line follows the
+	// table when two settled tasks shared wall-clock minutes.
+	const sumLabel = `task time sum ${fmtDur(totalMs)}`;
+	const spanLabel = span !== undefined ? `first prompt → last settle ${fmtDur(span)}` : undefined;
+	lines.push(`## tasks (${tasks.length}, ${spanLabel ? `${sumLabel}; ${spanLabel}` : sumLabel})`);
 	lines.push("");
 	if (tasks.length === 0) {
 		lines.push("_none yet_");
 	} else {
-		lines.push("| # | time | turns | tools | tokens | status |");
-		lines.push("|---|---|---|---|---|---|");
+		lines.push("| # | time | model | turns | turn time | tools | tokens | status |");
+		lines.push("|---|---|---|---|---|---|---|---|");
 		for (const t of tasks) {
+			const turns = `${t.turns}${t.errorTurns ? ` (${t.errorTurns} err)` : ""}`;
 			lines.push(
-				`| ${t.index} | ${fmtDur(t.ms)} | ${t.turns} | ${t.tools} | ${fmtTokens(t.tokens)} | ${t.aborted ? "aborted" : "ok"} |`,
+				`| ${t.index} | ${fmtDur(t.ms)} | ${t.model ?? "—"} | ${turns} | ${t.turnMs !== undefined ? fmtDur(t.turnMs) : "—"} | ${t.tools} | ${fmtTokens(t.tokens)} | ${t.aborted ? "aborted" : "ok"} |`,
 			);
 		}
+	}
+	const overlaps = input.timeline?.overlaps ?? [];
+	if (overlaps.length > 0) {
+		// A restart can leave two processes writing the same file side by side; their
+		// taskMs sums then double-count the shared minutes. Say so where the sum is shown.
+		const pairs = overlaps.map((o) => `task ${o.a} ↔ task ${o.b} ${fmtDur(o.ms)}`).join("; ");
+		lines.push("");
+		lines.push(`- overlap: ${pairs} — the sums above double-count it`);
 	}
 	lines.push("");
 
@@ -318,7 +376,11 @@ export function buildDigest(input: DigestInput): string {
 		lines.push("last failures");
 		lines.push("");
 		for (const t of failed) {
-			lines.push(`- ${t.name} · task ${t.task}${t.exitCode !== undefined ? ` · exit ${t.exitCode}` : ""} · ${new Date(t.ts).toISOString().slice(11, 19)}`);
+			const code = t.exitCode !== undefined ? ` · exit ${t.exitCode}` : "";
+			// A failure with no reason text sends the reader back to the JSONL for the one
+			// thing they need; carry the first line here when the log has it.
+			const why = t.outFirst ? ` · ${clip(t.outFirst, 90)}` : "";
+			lines.push(`- ${t.name} · task ${t.task}${code}${why} · ${new Date(t.ts).toISOString().slice(11, 19)}Z`);
 		}
 		lines.push("");
 	}
@@ -348,7 +410,7 @@ export function buildDigest(input: DigestInput): string {
 					? `exit ${rec.exitCode}`
 					: "—";
 			lines.push(
-				`| ${rec.item ?? "—"} | ${rec.textChars} chars | ${lead} | ${new Date(rec.ts).toISOString().slice(11, 19)} |`,
+				`| ${rec.item ?? "—"} | ${rec.textChars} chars | ${lead} | ${new Date(rec.ts).toISOString().slice(11, 19)}Z |`,
 			);
 		}
 		lines.push("");
@@ -371,8 +433,14 @@ export function buildDigest(input: DigestInput): string {
 		lines.push("|---|---|---|---|---|");
 		for (const t of todos) {
 			const status = t.dropped ? `${t.status} · dropped` : t.status;
-			lines.push(`| ${t.id} | ${status} | ${fmtDur(t.elapsedMs)} | ${pct(t.elapsedMs, elapsedTotal)} | ${clip(t.text.replace(/\|/g, "\\|"), 60)} |`);
+			// `0s` here never meant "no work happened": it means the item was flipped in one
+			// snapshot and never had a measured in_progress interval. An em dash reads as
+			// "unmeasured", which is what it is.
+			const elapsed = t.elapsedMs > 0 ? fmtDur(t.elapsedMs) : "—";
+			lines.push(`| ${t.id} | ${status} | ${elapsed} | ${pct(t.elapsedMs, elapsedTotal)} | ${clip(t.text.replace(/\|/g, "\\|"), 60)} |`);
 		}
+		lines.push("");
+		lines.push("_elapsed is wall-clock time while the item was in_progress — model, tool and human wait all count, and it may span several tasks. A \"—\" row had no measured in_progress interval (typically a batch status flip), not zero work._");
 	}
 	lines.push("");
 

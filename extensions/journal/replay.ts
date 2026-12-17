@@ -206,6 +206,15 @@ export function aggregate(
 	let cwd = fallback.cwd ?? "";
 	const startIds = new Set<string>();
 	const endIds = new Set<string>();
+	// Where the wall clock goes: turn rows carry duration and outcome, and turn.start
+	// rows carry the model — none of it reaches settle, so the task table would
+	// otherwise show 22 turns and no way to tell "slow model" from "slow tools".
+	const perTask = new Map<number, { turnMs: number; errorTurns: number; errorMs: number; model?: string }>();
+	const taskStartTs = new Map<number, number>();
+	const settleTs = new Map<number, number>();
+	const modelsSeen: string[] = [];
+	let costTotal = 0;
+	let costSeen = false;
 	// Compaction is reported, not inferred: a failed compaction leaves no trace in the
 	// task or tool tables, and "nothing in the tables" must not read as "nothing happened".
 	const compaction = {
@@ -227,7 +236,35 @@ export function aggregate(
 				prompts += 1;
 				// a prompt after /model switch reflects the model actually used
 				if (typeof e.model === "string") model = e.model;
+				if (!taskStartTs.has(e.task ?? -1) && typeof e.ts === "number") taskStartTs.set(e.task ?? -1, e.ts);
 				break;
+			case "turn": {
+				if (e.phase === "start") {
+					if (typeof e.model === "string" && !modelsSeen.includes(e.model)) modelsSeen.push(e.model);
+					if (typeof e.model === "string" && typeof e.task === "number") {
+						const p = perTask.get(e.task) ?? { turnMs: 0, errorTurns: 0, errorMs: 0 };
+						p.model = e.model;
+						perTask.set(e.task, p);
+					}
+					break;
+				}
+				if (e.phase !== "end") break;
+				if (typeof e.task === "number") {
+					const p = perTask.get(e.task) ?? { turnMs: 0, errorTurns: 0, errorMs: 0 };
+					p.turnMs += typeof e.durMs === "number" ? e.durMs : 0;
+					if (e.outcome === "error") {
+						p.errorTurns += 1;
+						p.errorMs += typeof e.durMs === "number" ? e.durMs : 0;
+					}
+					perTask.set(e.task, p);
+				}
+				const cost = (e.usage as Record<string, number> | undefined)?.cost;
+				if (typeof cost === "number" && cost > 0) {
+					costTotal += cost;
+					costSeen = true;
+				}
+				break;
+			}
 			case "tool": {
 				if (e.phase === "start") {
 					startIds.add(String(e.id ?? ""));
@@ -235,6 +272,7 @@ export function aggregate(
 				}
 				if (e.phase !== "end") break;
 				endIds.add(String(e.id ?? ""));
+				const outText = typeof e.out === "string" ? e.out : "";
 				tools.push({
 					name: String(e.name ?? "?"),
 					task: e.task ?? 0,
@@ -245,6 +283,7 @@ export function aggregate(
 					isError: !!e.isError,
 					exitCode: typeof e.exitCode === "number" ? e.exitCode : undefined,
 					outBytes: typeof e.outBytes === "number" ? e.outBytes : undefined,
+					...(outText ? { outFirst: outText.split("\n")[0] } : {}),
 				});
 				break;
 			}
@@ -302,18 +341,44 @@ export function aggregate(
 				}
 				break;
 			}
-			case "settle":
+			case "settle": {
+				const index = e.task ?? tasks.length + 1;
+				const p = perTask.get(index);
 				tasks.push({
-					index: e.task ?? tasks.length + 1,
+					index,
 					ms: typeof e.taskMs === "number" ? e.taskMs : 0,
 					turns: typeof e.turns === "number" ? e.turns : 0,
 					tools: typeof e.tools === "number" ? e.tools : 0,
 					tokens: tokensOf(e.tokens),
 					aborted: !!e.aborted,
+					...(p && p.turnMs > 0 ? { turnMs: p.turnMs } : {}),
+					...(p && p.errorTurns > 0 ? { errorTurns: p.errorTurns, errorMs: p.errorMs } : {}),
+					...(p?.model ? { model: p.model } : {}),
 				});
+				if (typeof e.ts === "number") settleTs.set(index, e.ts);
 				break;
+			}
 		}
 	}
+
+	// Wall-clock facts the task sums hide: the real span, and settled tasks whose
+	// intervals overlap (a restart lets an old process and a new one write the same
+	// file side by side — summing taskMs then double-counts the shared minutes).
+	const settled = tasks.filter((t) => taskStartTs.has(t.index) && settleTs.has(t.index));
+	const intervals = settled
+		.map((t) => ({ index: t.index, from: taskStartTs.get(t.index) ?? 0, to: settleTs.get(t.index) ?? 0 }))
+		.sort((a, b) => a.from - b.from);
+	const overlaps: Array<{ a: number; b: number; ms: number }> = [];
+	for (let i = 0; i < intervals.length; i += 1) {
+		for (let j = i + 1; j < intervals.length; j += 1) {
+			const o = Math.min(intervals[i].to, intervals[j].to) - Math.max(intervals[i].from, intervals[j].from);
+			if (o > 0) overlaps.push({ a: intervals[i].index, b: intervals[j].index, ms: o });
+		}
+	}
+	const firstPromptTs = [...taskStartTs.values()].sort((a, b) => a - b)[0];
+	const lastSettleTs = [...settleTs.values()].sort((a, b) => a - b).pop();
+	const spanMs = firstPromptTs !== undefined && lastSettleTs !== undefined ? lastSettleTs - firstPromptTs : undefined;
+	const tasksWithTokens = tasks.filter((t) => t.tokens.total > 0).length;
 
 	return {
 		sid: first?.sid ?? fallback.sid ?? "unknown",
@@ -322,6 +387,7 @@ export function aggregate(
 		generatedAt: last?.ts ?? Date.now(),
 		model,
 		provider,
+		...(modelsSeen.length > 1 ? { modelsSeen } : {}),
 		cwd,
 		events: events.length,
 		tasks,
@@ -335,6 +401,19 @@ export function aggregate(
 					},
 				}
 			: {}),
+		...(settled.length > 0
+			? {
+					timeline: {
+						...(spanMs !== undefined ? { spanMs } : {}),
+						overlaps,
+					},
+				}
+			: {}),
+		...(tasksWithTokens > 0 && !costSeen
+			? { costNote: "cost: not recorded — the endpoints seen reported no usage cost" }
+			: costSeen && costTotal > 0
+				? { costNote: `cost ≈ ${costTotal.toFixed(4)} (sum of reported per-turn usage)` }
+				: {}),
 		quality: {
 			started: startIds.size,
 			calls: tools.length,

@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.2.2] - 2026-12-17
+
+**Digest reading fixes — the signals that decided a real analysis batch are now on the page.**
+Six consumer reports on one day of M2 sessions found the same pattern: the JSONL held the
+answer, the digest hid it, and every analysis agent rewrote the same aggregation scripts.
+Nothing here changes the wire; every number was already in the log.
+
+Changed:
+
+- **Per-task model and turn time.** `turn.start` rows name the model, `turn.end` rows carry
+  duration; the task table now shows both plus an `err` count beside turns, so "slow model
+  or slow tools" is answerable without leaving the digest. The header lists `models: a → b`
+  when the session switched, instead of naming only the last model and attributing the slow
+  early task to the fast one.
+- **Cache hits are no longer folded into `in`.** `145k input + 4.1M cacheRead` and `2M of
+  re-prefill` used to render identically; `in` is now fresh input and cache volume appears
+  as `(+4.1M cached)`.
+- **Restart overlap is stated where the sum is shown.** The tasks heading says
+  `task time sum …; first prompt → last settle …`, and an `- overlap: task 2 ↔ task 3 5m30s`
+  line follows the table when settled intervals cross — the batch saw the overlap in 7 of 7
+  sessions and summing taskMs double-counted it every time.
+- **Staleness is self-declared.** The header now reads `covers events through <ts> (N lines;
+  if the JSONL has more, this digest is stale — rebuild it)`. The bundled skill's "may be
+  stale by one task" hedge now has a checkable criterion.
+- **Error turns are counted.** `outcome:error` turns (3–8 per session in the batch, ~305s
+  each, cause not recorded by the wire) get a data-quality line instead of vanishing behind
+  a task status of `ok`.
+- **Todo elapsed is scoped.** Zero-elapsed rows render as `—` (unmeasured, typically a batch
+  status flip — never "no work"), and the table carries the caveat that in_progress wall
+  clock includes model, tool and human wait.
+- Small: `last failures` carry the first line of the output and a `Z` on times; `cost` is
+  stated as not-recorded when endpoints reported none; `completion evidence: 0 packages` is
+  written explicitly instead of silently omitting the section.
+
 ## [0.2.1] - 2026-12-17
 
 **Fix: `action=complete` actually works now.** Every `workfeed_todo` complete call in a

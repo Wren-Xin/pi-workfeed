@@ -1,27 +1,29 @@
 # workfeed digest
 
-> derived from workfeed-golden.jsonl at 2026-02-02T02:41:50.000Z — regenerate, do not hand-edit.
+> derived from workfeed-golden.jsonl — covers events through 2026-02-02T02:41:50.000Z (16 lines; if the JSONL has more, this digest is stale — rebuild it). Regenerate, do not hand-edit.
 
 - session: golden
 - date: 2026-02-02
 - model: qwen3-8b (local-vllm)
 - cwd: <…>/proj
 - events: 16
+- cost: not recorded — the endpoints seen reported no usage cost
 
 ## data quality
 
 - tool calls: 3 finished, 1 started without an end line (crash, kill or abort)
 - item attribution: 2/3 calls carry an item (67%)
 - token totals: 2/2 tasks report a non-zero total
+- completion evidence: 0 packages (nothing was submitted; absence is neutral, not a failure)
 - task coverage: 2/2 prompts have a settle
 - log integrity: 16 lines, 0 dropped, 0 of unknown type
 
-## tasks (2, wall clock 18s)
+## tasks (2, task time sum 18s; first prompt → last settle 1m49s)
 
-| # | time | turns | tools | tokens | status |
-|---|---|---|---|---|---|
-| 1 | 10s | 1 | 2 | 100 in / 20 out / 120 total | ok |
-| 2 | 8s | 1 | 1 | 50 in / 10 out / 300 total | ok |
+| # | time | model | turns | turn time | tools | tokens | status |
+|---|---|---|---|---|---|---|---|
+| 1 | 10s | — | 1 | 7s | 2 | 100 in / 20 out / 120 total | ok |
+| 2 | 8s | — | 1 | — | 1 | 50 in / 10 out / 300 total | ok |
 
 ## tools (3 calls, 0 failed)
 
@@ -43,5 +45,7 @@ slowest calls
 
 | id | status | elapsed | share | text |
 |---|---|---|---|---|
-| 1 | in_progress · dropped | 0s | - | wire the log |
-| 2 | in_progress | 0s | - | fix the counter |
+| 1 | in_progress · dropped | — | - | wire the log |
+| 2 | in_progress | — | - | fix the counter |
+
+_elapsed is wall-clock time while the item was in_progress — model, tool and human wait all count, and it may span several tasks. A "—" row had no measured in_progress interval (typically a batch status flip), not zero work._

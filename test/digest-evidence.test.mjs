@@ -61,7 +61,7 @@ const openLog = [
 
 const openMd = buildDigest(aggregate(parseLog(openLog), { sid: "evidence", cwd: "<…>/demo" }));
 
-has("open task: one settled row only", openMd, "## tasks (1, wall clock 9s)");
+has("open task: one settled row only", openMd, "## tasks (1, task time sum 9s;");
 has("open task: coverage line names the gap", openMd, "task coverage: 1/2 prompts have a settle");
 has("open task: gap explained as unknown, not zero", openMd, "unknown, not zero");
 has("open task: its tool call is still counted", openMd, "| bash | 2 |");
