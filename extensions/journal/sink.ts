@@ -1,12 +1,20 @@
 /**
  * pi-workfeed · shared log sink
  *
- * One module, imported by both the journal and the todo extension. ESM guarantees a
- * single instance per process, so the append path and the envelope baseline
- * (logPath / sid / task / item) live HERE rather than in either extension's closure.
- * That is what lets `action=complete` persist the todo row and an optional evidence
- * row in ONE appendFileSync and learn the result synchronously — no event bus, no ack
- * object in a payload, no cross-extension function call.
+ * One module, imported by both the journal and the todo extension. The append path
+ * and the envelope baseline (logPath / sid / task / item) live HERE rather than in
+ * either extension's closure. That is what lets `action=complete` persist the todo
+ * row and an optional evidence row in ONE appendFileSync and learn the result
+ * synchronously — no event bus, no ack object in a payload, no cross-extension
+ * function call.
+ *
+ * The mutable state below hangs off `globalThis[Symbol.for(...)]`, NOT module-level
+ * variables. pi's extension loader gives every extension its own jiti instance with
+ * `moduleCache: false`, so `sink.ts` is instantiated once per extension and a plain
+ * module-level `let ctx` would be two unrelated variables — journal binds one, todo
+ * reads the other, and every `action=complete` fails with "no log bound". The
+ * symbol key makes the state a process-wide singleton regardless of how many module
+ * graphs load this file. (Regression test: test/sink-isolated-graphs.test.mjs.)
  *
  * Two write primitives, deliberately different failure policies:
  *   write(event)                  ordinary row; a failure notifies once and never throws
@@ -53,41 +61,51 @@ export interface SinkContext {
 
 const emptyContext = (): SinkContext => ({ logPath: "", digestPath: "", sid: "unknown", cwd: "", task: 0 });
 
-let ctx: SinkContext | undefined;
-let events = 0;
-let warned = false;
-let notifyFn: ((msg: string) => void) | undefined;
-/** signature of the last todo row written, shared by both writers for de-dup */
-let lastTodoLine = "";
+interface SinkState {
+	ctx?: SinkContext;
+	events: number;
+	warned: boolean;
+	notifyFn?: (msg: string) => void;
+	/** signature of the last todo row written, shared by both writers for de-dup */
+	lastTodoLine: string;
+}
+
+const SINK_KEY = Symbol.for("pi-workfeed.sink");
+/** Process-wide singleton; see the header comment for why this must not be module-level. */
+const state: SinkState = ((globalThis as Record<symbol, SinkState | undefined>)[SINK_KEY] ??= {
+	events: 0,
+	warned: false,
+	lastTodoLine: "",
+});
 
 /** Bind or re-bind the whole context (journal's ensureFiles owns the paths). */
 export function setContext(patch: Partial<SinkContext>): void {
-	ctx = { ...(ctx ?? emptyContext()), ...patch };
+	state.ctx = { ...(state.ctx ?? emptyContext()), ...patch };
 }
 
 /** Advance just the envelope baseline (task counter / in-progress item). */
 export function setEnvelope(patch: { task?: number; item?: number }): void {
-	if (!ctx) return;
-	if (patch.task !== undefined) ctx.task = patch.task;
-	if ("item" in patch) ctx.item = patch.item;
+	if (!state.ctx) return;
+	if (patch.task !== undefined) state.ctx.task = patch.task;
+	if ("item" in patch) state.ctx.item = patch.item;
 }
 
 export function getContext(): Readonly<SinkContext> | undefined {
-	return ctx;
+	return state.ctx;
 }
 
 export function getEventCount(): number {
-	return events;
+	return state.events;
 }
 
 export function setNotify(fn: (msg: string) => void): void {
-	notifyFn = fn;
+	state.notifyFn = fn;
 }
 
 const restrict = () => {
-	if (!ctx?.logPath) return;
+	if (!state.ctx?.logPath) return;
 	try {
-		chmodSync(ctx.logPath, FILE_MODE);
+		chmodSync(state.ctx.logPath, FILE_MODE);
 	} catch {
 		/* Windows honours this partially; never let permissions break logging */
 	}
@@ -95,21 +113,21 @@ const restrict = () => {
 
 /** The four join keys, identical to the producer's original inlined envelope. */
 function envelope(event: Record<string, unknown>, v: number, ts: number): string {
-	if (!ctx) throw new Error("workfeed sink is not bound to a log");
-	return JSON.stringify({ v, ts, sid: ctx.sid, task: ctx.task, ...(ctx.item ? { item: ctx.item } : {}), ...event });
+	if (!state.ctx) throw new Error("workfeed sink is not bound to a log");
+	return JSON.stringify({ v, ts, sid: state.ctx.sid, task: state.ctx.task, ...(state.ctx.item ? { item: state.ctx.item } : {}), ...event });
 }
 
 /** Ordinary single-row write. Failure notifies once and never throws. */
 export function write(event: Record<string, unknown>, v = 1): void {
-	if (!ctx?.logPath) return;
-	events += 1;
+	if (!state.ctx?.logPath) return;
+	state.events += 1;
 	try {
-		appendFileSync(ctx.logPath, envelope(event, v, Date.now()) + "\n", { encoding: "utf8", mode: FILE_MODE });
+		appendFileSync(state.ctx.logPath, envelope(event, v, Date.now()) + "\n", { encoding: "utf8", mode: FILE_MODE });
 		restrict();
 	} catch (err) {
-		if (!warned) {
-			warned = true;
-			notifyFn?.(`workfeed: cannot write log: ${(err as Error).message}`);
+		if (!state.warned) {
+			state.warned = true;
+			state.notifyFn?.(`workfeed: cannot write log: ${(err as Error).message}`);
 		}
 	}
 }
@@ -155,8 +173,8 @@ export function writeTodo(snapshot: unknown): number | undefined {
 	const { items, activeItem } = todoItems(snapshot);
 	setEnvelope({ item: activeItem });
 	const line = JSON.stringify(items);
-	if (line === lastTodoLine) return activeItem;
-	lastTodoLine = line;
+	if (line === state.lastTodoLine) return activeItem;
+	state.lastTodoLine = line;
 	write({ t: "todo", rev: (snapshot as { rev?: number } | undefined)?.rev, items });
 	return activeItem;
 }
@@ -169,7 +187,7 @@ export function writeTodo(snapshot: unknown): number | undefined {
  * disk but its evidence is not.
  */
 export function writeComplete(snapshot: unknown, evidence?: EvidenceFields): void {
-	if (!ctx?.logPath) throw new Error("workfeed: no log bound — cannot persist evidence");
+	if (!state.ctx?.logPath) throw new Error("workfeed: no log bound — cannot persist evidence");
 	const { items, activeItem } = todoItems(snapshot);
 	const ts = Date.now();
 	const rev = (snapshot as { rev?: number } | undefined)?.rev;
@@ -191,10 +209,10 @@ export function writeComplete(snapshot: unknown, evidence?: EvidenceFields): voi
 			),
 		);
 	}
-	appendFileSync(ctx.logPath, lines.join("\n") + "\n", { encoding: "utf8", mode: FILE_MODE });
+	appendFileSync(state.ctx.logPath, lines.join("\n") + "\n", { encoding: "utf8", mode: FILE_MODE });
 	restrict();
-	events += lines.length;
+	state.events += lines.length;
 	// keep the de-dup signature in step with the ordinary writer
-	lastTodoLine = JSON.stringify(items);
+	state.lastTodoLine = JSON.stringify(items);
 	setEnvelope({ item: activeItem });
 }

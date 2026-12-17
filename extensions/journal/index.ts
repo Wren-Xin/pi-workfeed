@@ -543,7 +543,10 @@ export default function (pi: ExtensionAPI) {
 			parent: (e as { parentToolCallId?: string }).parentToolCallId,
 			durMs: e.durationMs,
 			wallMs,
-			isError: !!e.isError,
+			// workfeed's own tools report failure via `details.error` (they return an
+			// error *text* instead of throwing, so pi never sets isError); count those
+			// as failed too, otherwise digest's failed statistics miss them silently.
+			isError: !!e.isError || !!(details && "error" in details && details.error),
 			exitCode,
 			truncated: details?.truncated,
 			outBytes,

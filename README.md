@@ -306,7 +306,8 @@ Path handling is portable (`os.homedir()` + `path.join`, no separators assumed);
 
 ## Roadmap
 
-- v0.2.0 (this) — completion evidence (wire v2), evidence-aware todo, terminal completion state, and the four-criteria analysis framework in the bundled skill
+- v0.2.1 (this) — bug fix: `workfeed_todo action=complete` works in real pi runs (the shared sink is now a process-wide singleton) and tool failures reported via `details.error` are counted as failures
+- v0.2.0 — completion evidence (wire v2), evidence-aware todo, terminal completion state, and the four-criteria analysis framework in the bundled skill
 - v0.1.4
 - v0.1.3
 

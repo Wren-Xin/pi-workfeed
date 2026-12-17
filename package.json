@@ -1,6 +1,6 @@
 {
   "name": "pi-workfeed",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "An evidence layer for the pi coding agent: tool calls, token use and todo timing attributed to each task in an append-only JSONL, plus a digest the model itself reads",
   "keywords": [
     "pi-package",

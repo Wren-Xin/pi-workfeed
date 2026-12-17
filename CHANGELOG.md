@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.2.1] - 2026-12-17
+
+**Fix: `action=complete` actually works now.** Every `workfeed_todo` complete call in a
+real pi run failed with `no log bound` (18/18 in the 12-17 batch, zero `evidence` rows).
+The shared sink held its binding in module-level variables, but pi's extension loader
+instantiates `sink.ts` once per extension (each extension gets its own jiti instance with
+`moduleCache: false`), so journal bound one instance and todo read the other. The suite
+never caught it because a plain `import()` shares one module graph — a deployment shape
+pi never produces.
+
+- The sink's mutable state (bound context, event counter, todo de-dup signature, notify
+  hook) now hangs off `globalThis[Symbol.for("pi-workfeed.sink")]`: one process-wide
+  singleton, whatever the module-graph topology.
+- New regression suite `test/sink-isolated-graphs.test.mjs` reproduces the loader shape
+  two ways — the same file imported twice via distinct query strings, and two jiti
+  instances with the cache disabled — and asserts the binding and counters are shared.
+- Tools that report failure through `details.error` (workfeed's own convention: an error
+  *text* instead of a throw, which pi records with `isError=false`) are now logged as
+  failed, so digest's failed statistics and `last failures` see them.
+
 ## [0.2.0] - 2026-12-17
 
 Breaking (wire v2, v1 stays frozen and coexists):
