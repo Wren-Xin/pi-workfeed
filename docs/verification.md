@@ -194,6 +194,31 @@ sentence, not pi's loader. The static checks above are what can be verified with
 evidence; if you want the end-to-end confirmation, run `pi` and check that
 `/skill:workfeed-analysis` is offered.
 
+### Clean install from the tarball — 0.3 line re-check (2026-12-18)
+
+The 0.3 line added a second skill (`workfeed-experience`) and wire v3, so the clean-install
+check was re-run end to end, this time WITH the system-prompt visibility that the original
+check had to leave open:
+
+1. `npm pack` → `pi-workfeed-0.2.3.tgz` (the artifact as it would ship; the package version
+   is still 0.2.3 because the 0.3 line is implemented but not yet released).
+2. Extracted to a scratch dir — the tree contains exactly the ship set: `docs/`,
+   `extensions/journal/` (4 files), `extensions/todo/`, `schemas/` (v1, v2, v3),
+   `skills/workfeed-analysis/`, `skills/workfeed-experience/` (SKILL.md + template),
+   `CHANGELOG.md`, `LICENSE`, `package.json`, `README.md`.
+3. `pi install <extracted dir>` with `HOME`/`USERPROFILE` at an empty throwaway directory;
+   `pi list` resolves the package.
+4. A real headless session (`pi -p`, deepseek-flash, `PI_WORKFEED_DIR` inside the throwaway
+   home) — both extensions ran: the journal wrote `workfeed-<sid>.jsonl` **and** the digest.
+5. System-prompt visibility, closed this time: the model was asked to list, verbatim, every
+   workfeed-related tool and skill in its instructions and answered exactly:
+   `workfeed_todo`, `workfeed-analysis`, `workfeed-experience` — two skills and the todo
+   tool visible from a tarball-only install. (Copied `auth`/`models` files were removed from
+   the throwaway home afterwards.)
+
+This supersedes the "not observable headlessly" limitation above: with a reachable model,
+prompt visibility IS observable, and it was observed on 2026-12-18.
+
 
 ## The two defects a real run found
 
