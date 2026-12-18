@@ -290,7 +290,7 @@ this is what keeps "duration 0 with the previous task's counters" from existing)
 |---|---|---|---|
 | `taskMs` | integer | yes | `prompt`→`agent_settled` wall clock |
 | `aborted` | boolean | yes | whether the turn was aborted |
-| `abortedReason` | string | opt | why the task did not run to completion (v3): `restart` \| `timeout` \| `user_interrupt` \| …; present only alongside `aborted: true`, absent (not null) when the producer cannot say |
+| `abortedReason` | string | opt | why the task did not run to completion (v3): `restart` \| `timeout` \| `user_interrupt` \| …; present only alongside `aborted: true`, absent (not null) when the producer cannot say. **Current producers cannot say**: real pi reports only `aborted: boolean` on `agent_settled`, so the slot is reserved and unwritten until a pi release carries a reason |
 | `turns` | integer | yes | turns in this task |
 | `tools` | integer | yes | tool calls in this task |
 | `tokens` | object | yes | normalized buckets, next table |
@@ -578,7 +578,9 @@ v1, v2 and v3 lines. Machine contract: `schemas/workfeed-event-v3.schema.json`.
 3. **`settle.abortedReason`.** When `aborted` is true and the producer knows why, the
    reason travels as a short token (`restart` | `timeout` | `user_interrupt` | …).
    Producer-specific tokens are allowed; the boolean `aborted` keeps its v1 meaning and
-   is unchanged.
+   is unchanged. **Reserved in practice**: real pi (verified on 1.10.0) reports only
+   `aborted: boolean` on `agent_settled`, so current producers write no reason — the
+   slot exists so the reason can be wired in without another wire bump.
 
 4. **New event `t:"evidence_failed"`** (always `v = 3`). Written by `action=complete`
    when the atomic todo+evidence append FAILS: the todo row was not written and the item

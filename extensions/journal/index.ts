@@ -487,10 +487,13 @@ export default function (pi: ExtensionAPI) {
 					: (usage.input ?? 0) + (usage.output ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
 		}
 		// wire v3 diagnostics: a failed turn carries an `error` object instead of forcing
-		// the reader to guess from a 305s duration. pi surfaces the failure text in
-		// `errorMessage` (session_compact_failed pattern) or on the message itself;
-		// nothing there ⇒ no `error` field (absence is not zero, §6).
-		const errText = (e as { errorMessage?: string }).errorMessage ?? (e.message as { error?: string } | undefined)?.error;
+		// the reader to guess from a 305s duration. On real pi (1.10.0) the failure text
+		// lives on the AssistantMessage as `message.errorMessage` (same field name the
+		// session_compact_failed event uses) — NOT `message.error`; an event-level
+		// `errorMessage` is accepted as a fallback. Nothing there ⇒ no `error` field
+		// (absence is not zero, §6).
+		const errText =
+			((e.message as { errorMessage?: string } | undefined)?.errorMessage ?? (e as { errorMessage?: string }).errorMessage);
 		const errObj =
 			typeof errText === "string" && errText
 				? {
@@ -647,15 +650,15 @@ export default function (pi: ExtensionAPI) {
 		taskCount += 1;
 		taskStartTs = 0;
 		taskActive = false;
-		// wire v3: say WHY the task did not run to completion, when we know. pi reports
-		// an abort reason on the settle event; absent reason stays absent (§6) — the
-		// boolean `aborted` alone is the v1 contract and is kept unchanged.
-		const abortedReason = (e as { abortReason?: string; reason?: string }).abortReason ?? (e as { reason?: string }).reason;
+		// wire v3: `abortedReason` is a documented schema slot, but real pi (1.10.0)
+		// reports only `aborted: boolean` on agent_settled — no reason field exists, so
+		// the producer cannot say WHY and writes nothing (absence is not zero, §6).
+		// Reading fields that do not exist is exactly the stub-tested-log trap; when a
+		// pi release starts carrying a reason, wire it here and document it in §14.
 		write({
 			t: "settle",
 			taskMs: ms,
 			aborted: !!e.aborted,
-			...(e.aborted && abortedReason ? { abortedReason: String(abortedReason).slice(0, 120) } : {}),
 			turns,
 			tools,
 			tokens: { ...tokens },
