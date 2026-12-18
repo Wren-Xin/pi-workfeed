@@ -14,15 +14,19 @@ churn.
 
 Two invariants carry this whole skill:
 
-- **Writing happens in a user-driven review, never automatically.** Digest numbers and
-  anomaly lines are inputs; nothing appends to the experience file on its own.
+- **Experience content and verification status are written only in a user-driven review,
+  never automatically.** Digest numbers and anomaly lines are inputs; nothing appends to
+  the experience file on its own.
+- **The ONLY out-of-review write is the `reused` counter** (bumped when an entry is
+  actually applied in a working session — it records a fact, never a lesson or a verdict).
 - **Skill changes are suggestions, never actions.** Creating or updating a skill is one
   proposed item in the review's output; the user decides. This mirrors the working rule
   "a model's suggestion is not a landing; silence is not approval".
 
 ## File location and bootstrap
 
-The experience file lives next to the pi agent dir as `experience.md`:
+The experience file lives **inside** the pi agent dir as `experience.md`, alongside
+`settings.json`:
 
 ```text
 ~/.pi/agent/experience.md          # the real file (user side, grows)
@@ -103,7 +107,7 @@ When starting a task whose boundary tags match existing entries:
 2. Apply them as constraints when designing the todo list and its checkpoints
    (declare signals that match the failure modes the entries describe).
 3. Bump `reused` on entries actually applied — this is the only write allowed outside a
-   review, and it writes a counter, not a lesson.
+   review, and it writes a counter, not a lesson or a status (see the invariants above).
 4. Say which entries were applied when reporting the plan, so the user can trace recall
    behaviour.
 

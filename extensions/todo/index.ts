@@ -717,6 +717,7 @@ export default function (pi: ExtensionAPI) {
 			// silent: report exactly what this write dropped so the next status change
 			// can use action=update instead of re-sending a reworded whole list.
 			const dropped = todos.filter((t) => !incoming.some((raw) => raw.text.trim() === t.text));
+			const degradedIds: number[] = [];
 			const next: Todo[] = [];
 			for (const raw of incoming) {
 				const text = raw.text.trim();
@@ -734,6 +735,12 @@ export default function (pi: ExtensionAPI) {
 				// checkpoint (same rule as update and complete). An item born completed never
 				// had an active checkpoint — retiring it would fabricate a deactivate row.
 				if (status === "completed" && wasActive) retireCheckpoint(item);
+				// Honest degradation: the model DECLARED a pattern signal that did not
+				// survive normalization (PI_WORKFEED_CONTENT=0, invalid regex, or empty
+				// value). Say so in the tool result — silence here would look like the
+				// signal is watching when it never can.
+				const rawSig = (raw.checkpoint as { signal?: { kind?: string } } | undefined)?.signal;
+				if (rawSig?.kind === "pattern" && !item.checkpoint.signal) degradedIds.push(item.id);
 			}
 
 			// wire v3 lifecycle: create for new items, modify when an existing item's
@@ -764,9 +771,8 @@ export default function (pi: ExtensionAPI) {
 			publish(ctx as ExtensionContext);
 
 			const warn = actives.length > 1 ? `\n(note: ${actives.length} items are in_progress; keep one)` : "";
-			const degraded = next.filter((t) => t.checkpoint.signal?.kind === "pattern" && !CONTENT_OK);
-			const degradeNote = degraded.length
-				? `\n(warning: PI_WORKFEED_CONTENT=0 — the pattern signal${degraded.length === 1 ? "" : "s"} of item${degraded.length === 1 ? "" : "s"} ${degraded.map((t) => `#${t.id}`).join(", ")} cannot match without content; those checkpoints degrade to fallback-only)`
+			const degradeNote = degradedIds.length
+				? `\n(warning: the pattern signal${degradedIds.length === 1 ? "" : "s"} of item${degradedIds.length === 1 ? "" : "s"} ${degradedIds.map((id) => `#${id}`).join(", ")} were NOT usable — PI_WORKFEED_CONTENT=0 suppresses content or the regex was invalid; those checkpoints degrade to fallback-only and will fire on the turn bound alone)`
 				: "";
 			const droppedNote = dropped.length
 				? `\n(warning: ${dropped.length} old item${dropped.length === 1 ? "" : "s"} omitted from this write — ${dropped.map((t) => `#${t.id} ${t.text}`).join("; ")}. They were removed. Use action=update to change status without re-sending the list.)`

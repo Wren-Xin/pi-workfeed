@@ -170,15 +170,19 @@ line is a count from the truth layer — quote it with its source event type:
 | `multiple writers: pids 1, 2` | Same overlap signal, stated from the pid set. |
 | `unfinished tool calls: N` | Starts without ends; their time is missing from every total. |
 | `retry storms: bash ×4` | ≥3 consecutive same-name failures — the fix is usually the command, not the model. |
-| `checkpoints: C created, M modified, D deactivated; fired F (signal S, fallback B), responded R, ignored I` | Checkpoint effectiveness. `responded` = a todo row landed between the fire and the next one; `ignored` = no todo row followed. High `fallback` share + high `ignored` ⇒ the todo discipline is drifting; high `modify` count ⇒ signals were declared badly (unstable checkpoints). |
+| `checkpoints: C created, M modified, D deactivated; fired F (signal S, fallback B), responded R, ignored I` | Checkpoint trigger accounting, from `t:"checkpoint"` rows. `fired` counts **fire events written to the journal — not reminder deliveries** (`PI_WORKFEED_CHECKPOINT_OFF=1` writes fire rows without injecting anything). `responded` = at least one todo row (any item) landed after the fire and before the next one; it does not prove the reminded item moved. High `fallback` share + high `ignored` ⇒ the todo discipline is drifting; high `modify` count ⇒ signals were declared badly (unstable checkpoints). |
 | `completions failed to persist: N` | Recording failures (`evidence_failed`), not unsubmitted evidence — never fold them into the neutral count. |
 
 A clean session prints exactly `- none recorded` — the section is never silently absent.
 
 ### Checkpoint metrics — what each number can and cannot say
 
-- `fired` counts reminder injections; `responded`/`ignored` are derived from todo rows
-  between fires — they measure **list discipline**, not task quality.
+- `fired` counts **fire events in the journal, not reminder injections**: with
+  `PI_WORKFEED_CHECKPOINT_OFF=1` the lifecycle rows are still written but nothing is
+  injected. Never read `fired` as "the model was told F times".
+- `responded` means a todo row (any item) appeared between two fires — list-discipline
+  evidence, not proof that the reminded item moved. For item-level claims, read the
+  JSONL: pair each fire's `itemId` with the todo rows after it.
 - A low fire count with clean per-item shares is the healthy state; many fires with
   responses mean the mechanism is working around a drifting model, which itself is worth
   reporting.

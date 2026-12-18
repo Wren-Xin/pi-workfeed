@@ -518,7 +518,8 @@ integrity error to warn it.
 
 Wire v2 adds **one** event type and changes nothing else. The 11 original types stay `v = 1`
 and their schema (`workfeed-event-v1.schema.json`) plus frozen snapshot are untouched; a
-single log file legitimately mixes v1 and v2 lines.
+single log file legitimately mixes v1 and v2 lines (and, since wire v3, v3 lines as well —
+see §14).
 
 **`t:"evidence"`** (always `v = 2`) is a completion evidence package. It is written by
 `action=complete` in the **same single append** as the completed `todo` row, so there is no
@@ -542,7 +543,7 @@ Machine contract: `schemas/workfeed-event-v2.schema.json`.
 
 **Consumer rules for v2 (in addition to §11):**
 
-13. **Accept `v ∈ {1, 2}`.** Compatibility reading spans parse → replay → aggregate → digest;
+13. **Accept `v ∈ {1, 2, 3}`.** Compatibility reading spans parse → replay → aggregate → digest;
     rejecting v2 lines would drop evidence and misstate every downstream digest.
 14. **Absence is neutral.** An item with no evidence line was simply *not collected*. It is
     not a failed task, not an incomplete task, and not a compliance breach. Never put it in
@@ -558,7 +559,7 @@ truth layer, where a consumer that wants it can read it (subject to the privacy 
 
 ## 14. Wire v3 — attribution & diagnostics (v1/v2 stay frozen)
 
-Wire v3 is the producer's write version since the wire v3 bump. It changes four things and freezes
+Wire v3 is the producer's write version since the wire v3 bump. It changes five things and freezes
 them the way v1 was frozen (snapshot `test/fixtures/schema-freeze-v3.json`). The 11
 original types (v1) and `evidence` (v2) remain readable; a single log legitimately mixes
 v1, v2 and v3 lines. Machine contract: `schemas/workfeed-event-v3.schema.json`.
