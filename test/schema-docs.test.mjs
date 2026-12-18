@@ -145,7 +145,7 @@ for (const branch of schema.oneOf) {
 // ---------------------------------------------------------------------------
 const allTypes = [...new Set([...prose.keys(), ...machine.keys()])].sort();
 check("every event type is described on both sides", allTypes.filter((t) => !prose.has(t) || !machine.has(t)), []);
-check("thirteen event types (v1's twelve + evidence_failed)", allTypes.length, 13);
+check("fourteen event types (v1's twelve + evidence_failed + checkpoint)", allTypes.length, 14);
 
 const fieldDrift = [];
 for (const t of allTypes) {

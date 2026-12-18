@@ -328,6 +328,22 @@ that a completion was even attempted.
 | `item` | integer | opt | work item whose completion could not be persisted |
 | `reason` | string | yes | scrubbed failure reason, ≤300 chars |
 
+### `checkpoint`
+
+New in wire v3 (§14). One row per lifecycle step of a todo item's mandatory checkpoint.
+`create`/`modify` are written when a todo write introduces or changes a checkpoint;
+`deactivate` when the item completes, is cleared or is dropped from a write; `fire` when
+the reminder actually fires. Digest checkpoint metrics read only these rows.
+
+| Field | Type | Req | Notes |
+|---|---|---|---|
+| `op` | string | yes | `create` \| `modify` \| `deactivate` \| `fire` |
+| `itemId` | integer | opt | work item the checkpoint belongs to |
+| `signal` | object | opt | as declared: `{kind: tool\|command\|pattern, value≤120}`; absent = fallback-only |
+| `fallback` | integer | opt | turn bound without a todo update (1–20) |
+| `trigger` | string | opt | fire rows only: `signal` \| `fallback` |
+| `rounds` | integer | opt | fire rows only: turns without an update at fire time |
+
 ## 5. Invariants
 
 1. **I1 — task continues.** `task` is non-decreasing per file and continues from the
@@ -564,6 +580,14 @@ v1, v2 and v3 lines. Machine contract: `schemas/workfeed-event-v3.schema.json`.
    when the atomic todo+evidence append FAILS: the todo row was not written and the item
    stays open, and this row is the only trace that a completion was even attempted.
    Before v3 such a failure vanished — the model said "retry" with no evidence at all.
+
+5. **New event `t:"checkpoint"`** (always `v = 3`). Every todo item carries a mandatory
+   checkpoint since v3: `{signal?: {kind, value}, fallback: N}`. The producer watches the
+   in_progress item's signal across pi's own tool events and fires a reminder when the
+   todo state went N turns without an update (`trigger: "fallback"`) or a signal was seen
+   and the todo still was not updated (`trigger: "signal"`); after firing it re-arms with
+   the same checkpoint. Every lifecycle step — create, modify, deactivate, fire — lands
+   as a `checkpoint` row, which is what the digest's checkpoint metrics count.
 
 | Field | Req | Meaning |
 |---|---|---|

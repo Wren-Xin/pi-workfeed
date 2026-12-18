@@ -1,5 +1,5 @@
 /**
- * pi-workfeed · todo — a todo tool with per-item timing.
+ * pi-workfeed · todo — a todo tool with per-item timing and mandatory checkpoints.
  *
  * The list is model-facing state; it is persisted in two places on purpose:
  *   - tool result `details`   → correct after /fork and /tree (branch replay)
@@ -10,8 +10,21 @@
  * tokens to the item that was in progress at that moment. UI ticks (the 2s status
  * line repaint) never publish: an unchanged list emits nothing.
  *
+ * Checkpoints (wire v3): every item carries one — mandatory, not optional. A
+ * checkpoint is `{signal?: {kind: tool|command|pattern, value}, fallback: N}`.
+ * The checkpoint fires a reminder when the item's todo state has gone N turns
+ * without an update (fallback), or as soon as a matching signal is observed and
+ * the todo still was not updated (the "item #1 ran for 90% of the session while
+ * the list claimed progress" pathology). Fire → reminder → re-arm, and every
+ * lifecycle step (create/modify/deactivate/fire) lands in the JSONL as a
+ * `t:"checkpoint"` row via the shared sink. Digest-side metrics read those rows.
+ *
  * Environment:
- *   PI_WORKFEED_TODO_OFF=1  disable this extension
+ *   PI_WORKFEED_TODO_OFF=1        disable this extension
+ *   PI_WORKFEED_CHECKPOINT_OFF=1  keep checkpoints mandatory but never fire
+ *                                 (lifecycle rows are still written)
+ *   PI_WORKFEED_CHECKPOINT_ROUNDS default fallback rounds when a checkpoint is
+ *                                 created without one (default 3)
  */
 
 import { StringEnum } from "@earendil-works/pi-ai";
@@ -22,6 +35,18 @@ import * as sink from "../journal/sink.ts";
 
 type TodoStatus = "pending" | "in_progress" | "completed";
 
+/** A progress signal the checkpoint watches for. Absent ⇒ fallback-only. */
+interface CheckpointSignal {
+	kind: "tool" | "command" | "pattern";
+	value: string;
+}
+
+interface Checkpoint {
+	signal?: CheckpointSignal;
+	/** turn upper bound: this many turns without a todo update fires the reminder */
+	fallback: number;
+}
+
 interface Todo {
 	id: number;
 	text: string;
@@ -30,6 +55,18 @@ interface Todo {
 	startedAt?: number;
 	/** accumulated in_progress time (ms) */
 	elapsedMs: number;
+	/** mandatory since wire v3; filled with the default when the model omits it */
+	checkpoint: Checkpoint;
+}
+
+/** Process-local watch state per item id; reconstructed checkpoints survive restarts, counters do not. */
+interface Watch {
+	/** turns since the last todo state change while this item was active */
+	roundsSinceUpdate: number;
+	/** a matching signal was observed since the last update/fire */
+	signalSeen: boolean;
+	/** number of times this checkpoint fired (digest counts lifecycle rows, not this) */
+	fires: number;
 }
 
 interface TodoDetails {
@@ -61,6 +98,55 @@ interface EvidenceInput {
 
 const CUSTOM_TYPE = "workfeed:todo";
 
+/** Checkpoints are mandatory: every item gets one, this is the shape. */
+const CheckpointParams = Type.Object({
+	signal: Type.Optional(
+		Type.Object(
+			{
+				kind: StringEnum(["tool", "command", "pattern"] as const, {
+					description:
+						"'tool' = a tool call with this name marks progress; 'command' = a bash/powershell command containing this substring; 'pattern' = tool output matching this regex (up to 120 chars)",
+				}),
+				value: Type.String({ minLength: 1, maxLength: 120, description: "the tool name, command substring or regex to watch for" }),
+			},
+			{ description: "progress signal to watch for; omit for fallback-only (fire after N turns without an update)" },
+		),
+	),
+	fallback: Type.Optional(
+		Type.Integer({ minimum: 1, maximum: 20, description: "turns without a todo update before the reminder fires; omit for the default" }),
+	),
+});
+
+const FALLBACK_ROUNDS = Math.max(1, Math.min(20, Number(process.env.PI_WORKFEED_CHECKPOINT_ROUNDS ?? 3) || 3));
+const CHECKPOINT_OFF = process.env.PI_WORKFEED_CHECKPOINT_OFF === "1";
+const CONTENT_OK = process.env.PI_WORKFEED_CONTENT !== "0";
+
+/** Validate a declared pattern signal: bounded regex or the tool result says so. */
+function normalizeSignal(raw: unknown): CheckpointSignal | undefined {
+	const s = raw as { kind?: string; value?: string } | undefined;
+	if (!s || (s.kind !== "tool" && s.kind !== "command" && s.kind !== "pattern")) return undefined;
+	const value = String(s.value ?? "").slice(0, 120);
+	if (!value) return undefined;
+	if (s.kind === "pattern") {
+		if (!CONTENT_OK) return undefined; // honest degradation: content is off, the regex can never match
+		try {
+			// eslint-disable-next-line no-new
+			new RegExp(value);
+		} catch {
+			return undefined;
+		}
+	}
+	return { kind: s.kind, value };
+}
+
+function normalizeCheckpoint(raw: unknown): Checkpoint {
+	const c = raw as { signal?: unknown; fallback?: number } | undefined;
+	return {
+		...(normalizeSignal(c?.signal) ? { signal: normalizeSignal(c?.signal) } : {}),
+		fallback: Math.max(1, Math.min(20, Number(c?.fallback ?? FALLBACK_ROUNDS) || FALLBACK_ROUNDS)),
+	};
+}
+
 const Params = Type.Object({
 	action: StringEnum(["write", "update", "list", "clear", "complete"] as const),
 	todos: Type.Optional(
@@ -68,8 +154,26 @@ const Params = Type.Object({
 			Type.Object({
 				text: Type.String({ description: "One-line task description, verb first" }),
 				status: Type.Optional(StringEnum(["pending", "in_progress", "completed"] as const)),
+				checkpoint: Type.Optional(
+					// Mandatory in effect: omitted ⇒ the default fallback-only checkpoint.
+					// The schema keeps it optional so old callers keep working.
+					Type.Object(
+						{
+							signal: Type.Optional(
+								Type.Object({
+									kind: StringEnum(["tool", "command", "pattern"] as const, {
+										description: "'tool' | 'command' | 'pattern' — what counts as a progress step for this item",
+									}),
+									value: Type.String({ minLength: 1, maxLength: 120, description: "tool name / command substring / output regex" }),
+								}),
+							),
+							fallback: Type.Optional(Type.Integer({ minimum: 1, maximum: 20, description: "turns without a todo update before the reminder fires" })),
+						},
+						{ description: "Mandatory checkpoint (filled with the default when omitted): signal + fallback turns; see PI_WORKFEED_CHECKPOINT_ROUNDS" },
+					),
+				),
 			}),
-			{ description: "Complete list for action=write; missing status means pending" },
+			{ description: "Complete list for action=write; missing status means pending; every item carries a checkpoint (defaulted when omitted)" },
 		),
 	),
 	updates: Type.Optional(
@@ -186,6 +290,35 @@ export default function (pi: ExtensionAPI) {
 	let lastSig = "";
 	/** monotonic snapshot counter; consumers can drop duplicates by it */
 	let rev = 0;
+	/** process-local checkpoint watch state per item id (counters die with the process; the checkpoints themselves persist) */
+	const watch = new Map<number, Watch>();
+	/** last checkpoint signature per item, so lifecycle rows are written only on real changes */
+	const lastCheckpointSig = new Map<number, string>();
+
+	const watchOf = (id: number): Watch => {
+		let w = watch.get(id);
+		if (!w) {
+			w = { roundsSinceUpdate: 0, signalSeen: false, fires: 0 };
+			watch.set(id, w);
+		}
+		return w;
+	};
+
+	/** One `t:"checkpoint"` lifecycle row via the shared sink (never throws, never notifies twice). */
+	const journalCheckpoint = (op: "create" | "modify" | "deactivate" | "fire", item: Todo | undefined, extra: Record<string, unknown> = {}) => {
+		sink.write(
+			{
+				t: "checkpoint",
+				op,
+				...(item ? { itemId: item.id } : {}),
+				...(item ? { signal: item.checkpoint.signal, fallback: item.checkpoint.fallback } : {}),
+				...extra,
+			},
+			3,
+		);
+	};
+
+	const checkpointSigOf = (item: Todo): string => JSON.stringify(item.checkpoint);
 
 	/** What consumers care about: ids, texts, statuses and closed timing stretches. */
 	const sigOf = () =>
@@ -205,6 +338,15 @@ export default function (pi: ExtensionAPI) {
 		if (sig === lastSig) return;
 		lastSig = sig;
 		rev += 1;
+		// a real state change is exactly what a checkpoint waits for: reset the
+		// watch counters for every item still in progress (the model "responded")
+		for (const t of todos) {
+			if (t.status === "in_progress") {
+				const w = watchOf(t.id);
+				w.roundsSinceUpdate = 0;
+				w.signalSeen = false;
+			}
+		}
 		pi.events.emit("workfeed:todo", { todos: todos.map((t) => ({ ...t })), nextId, rev, sessionId: ctx.sessionManager.getSessionId?.() });
 	};
 
@@ -215,6 +357,8 @@ export default function (pi: ExtensionAPI) {
 	/**
 	 * Rebuild from the active branch. Custom entries outrank tool details once
 	 * they exist, because compaction drops messages but keeps custom entries.
+	 * Checkpoints are normalized on the way in: entries written before wire v3
+	 * have no `checkpoint` field and get the mandatory default.
 	 */
 	const reconstruct = (ctx: ExtensionContext) => {
 		todos = [];
@@ -224,7 +368,7 @@ export default function (pi: ExtensionAPI) {
 			if (entry.type === "custom" && entry.customType === CUSTOM_TYPE) {
 				const d = entry.data as { todos?: Todo[]; nextId?: number } | undefined;
 				if (d?.todos) {
-					todos = d.todos.map((t) => ({ ...t, elapsedMs: t.elapsedMs || 0 }));
+					todos = d.todos.map((t) => ({ ...t, elapsedMs: t.elapsedMs || 0, checkpoint: normalizeCheckpoint(t.checkpoint) }));
 					nextId = d.nextId ?? maxIdOf(todos) + 1;
 				}
 				continue;
@@ -234,11 +378,14 @@ export default function (pi: ExtensionAPI) {
 			if (msg.role !== "toolResult" || (msg.toolName !== "workfeed_todo" && msg.toolName !== "todo")) continue;
 			const d = msg.details as TodoDetails | undefined;
 			if (d?.todos) {
-				todos = d.todos.map((t) => ({ ...t, elapsedMs: t.elapsedMs || 0 }));
+				todos = d.todos.map((t) => ({ ...t, elapsedMs: t.elapsedMs || 0, checkpoint: normalizeCheckpoint(t.checkpoint) }));
 				nextId = d.nextId ?? maxIdOf(todos) + 1;
 			}
 		}
 		renderStatus(ctx);
+		// seed the checkpoint signatures so the first write after a restart does not
+		// replay `create` rows for checkpoints that already exist on disk
+		for (const t of todos) lastCheckpointSig.set(t.id, checkpointSigOf(t));
 		publish(ctx);
 	};
 
@@ -280,14 +427,85 @@ export default function (pi: ExtensionAPI) {
 		stopTicker();
 	});
 
+	// ---- checkpoint watch (wire v3) ----
+	// Signals are observed from the same pi events the journal sees. Only the
+	// in_progress items' checkpoints watch; a signal is "a step happened", not
+	// "progress was recorded" — that distinction is the whole point.
+
+	const activeItems = () => todos.filter((t) => t.status === "in_progress");
+
+	pi.on("tool_call", async (event) => {
+		const e = event as { toolName?: string; input?: unknown };
+		for (const item of activeItems()) {
+			const sig = item.checkpoint.signal;
+			if (!sig) continue;
+			if (sig.kind === "tool" && e.toolName === sig.value) watchOf(item.id).signalSeen = true;
+			if (sig.kind === "command" && (e.toolName === "bash" || e.toolName === "powershell")) {
+				const cmd = (e.input as { command?: string } | undefined)?.command ?? "";
+				if (typeof cmd === "string" && cmd.includes(sig.value)) watchOf(item.id).signalSeen = true;
+			}
+		}
+	});
+
+	pi.on("tool_execution_end", async (event) => {
+		if (!CONTENT_OK) return;
+		const e = event as { result?: { content?: Array<{ type?: string; text?: string }> } };
+		const out = (e.result?.content ?? [])
+			.filter((c) => c?.type === "text" && typeof c.text === "string")
+			.map((c) => c.text as string)
+			.join("\n");
+		if (!out) return;
+		for (const item of activeItems()) {
+			const sig = item.checkpoint.signal;
+			if (!sig || sig.kind !== "pattern") continue;
+			try {
+				if (new RegExp(sig.value).test(out)) watchOf(item.id).signalSeen = true;
+			} catch {
+				/* an invalid pattern was already rejected at declaration; never throw here */
+			}
+		}
+	});
+
+	pi.on("turn_end", async () => {
+		for (const item of activeItems()) {
+			const w = watchOf(item.id);
+			w.roundsSinceUpdate += 1;
+			// fire = signal observed but the todo was not updated afterwards, OR the
+			// fallback round bound reached. Either way: remind, journal, re-arm.
+			const bySignal = w.signalSeen && w.roundsSinceUpdate >= 1;
+			const byFallback = w.roundsSinceUpdate >= item.checkpoint.fallback;
+			if (!bySignal && !byFallback) continue;
+			const trigger = bySignal ? "signal" : "fallback";
+			w.fires += 1;
+			journalCheckpoint("fire", item, { trigger, rounds: w.roundsSinceUpdate });
+			if (!CHECKPOINT_OFF && typeof pi.sendMessage === "function") {
+				try {
+					// 12-17 probe: sendMessage WITHOUT options injects into the current turn's
+					// pending messages; deliverAs:"nextTurn" would wait for the next user prompt.
+					pi.sendMessage({
+						customType: "workfeed:checkpoint",
+						content: `checkpoint: item #${item.id} "${item.text}" has gone ${w.roundsSinceUpdate} turn(s) without a todo update (trigger: ${trigger}). Call workfeed_todo (action=update or action=complete) to record the actual progress now.`,
+						display: false,
+					});
+				} catch {
+					/* a failed reminder must not break the turn */
+				}
+			}
+			// re-arm: same signal, fresh counters (the digest reads fire rows, not this)
+			w.roundsSinceUpdate = 0;
+			w.signalSeen = false;
+		}
+	});
+
 	pi.registerTool({
 		name: "workfeed_todo",
 		label: "Todo",
 		description:
-			"Maintain the task list and time each item automatically. action=write replaces the whole list (timing is kept for items whose text matches); action=update changes only the status of existing items by id; action=complete (with an id) finishes an item and may carry an evidence package; action=list is read-only; action=clear empties it. Completed items are locked and cannot be reopened — always finish via action=complete, never via update or write. Item ids keep counting up for the whole session and are never reused, so they stay unique join keys. Keep at most one item in_progress.",
-		promptSnippet: "Track work in a task list with per-item timing; record completion evidence",
+			"Maintain the task list and time each item automatically. action=write replaces the whole list (timing is kept for items whose text matches); action=update changes only the status of existing items by id; action=complete (with an id) finishes an item and may carry an evidence package; action=list is read-only; action=clear empties it. Completed items are locked and cannot be reopened — always finish via action=complete, never via update or write. Item ids keep counting up for the whole session and are never reused, so they stay unique join keys. Keep at most one item in_progress. Every item carries a mandatory checkpoint: when the item goes N turns without a todo update (or a declared signal fired without an update), a reminder is injected — declare a signal that matches a real progress step of that item, or rely on the fallback.",
+		promptSnippet: "Track work in a task list with per-item timing and mandatory checkpoints; record completion evidence",
 		promptGuidelines: [
 			"Use workfeed_todo with action=write for any work with more than one step — set up the list before you start, not after. To change progress, call action=update with the item id instead of re-sending the whole list; keep exactly one item in_progress.",
+			"Every item carries a mandatory checkpoint (defaulted when omitted): declare a signal matching a real step of that item (tool name, command substring, or output regex) plus a fallback round bound. When a checkpoint fires, call workfeed_todo immediately — the reminder means your list has drifted from reality.",
 			"Write the list in a turn of its own, before the tools it tracks. A tool call made while no item is in_progress is recorded with no item, so bundling the todo write with a bash/read call in the same turn costs that call its attribution and lowers the digest's attribution rate.",
 			"Call workfeed_todo again after each meaningful step so progress is visible. To finish an item, call action=complete with its id — never mark completion via action=update or by re-sending the list. Verify the result first.",
 			"Pass evidence with action=complete in the SAME call that finishes the item: free text in evidence.text describing what was checked and the result, plus optional commit / exitCode fields if useful. Evidence is recorded and locked at completion — it cannot be added or changed afterwards. Completing without evidence is allowed; evidence packages are optional and their absence is neutral, not a failure.",
@@ -364,6 +582,9 @@ export default function (pi: ExtensionAPI) {
 					};
 				}
 
+				// wire v3 lifecycle: the item (and its mandatory checkpoint) leaves the active set
+				journalCheckpoint("deactivate", item);
+
 				const rawEvidence = params.evidence as EvidenceInput | undefined;
 				const hasBody = !!(rawEvidence && rawEvidence.text !== undefined);
 				const hasCheckable = !!(
@@ -437,6 +658,9 @@ export default function (pi: ExtensionAPI) {
 
 			if (action === "clear") {
 				const count = todos.length;
+				// wire v3 lifecycle: every removed item's checkpoint deactivates (one row each;
+				// lifecycle truth beats row-count frugality)
+				for (const t of todos) journalCheckpoint("deactivate", t);
 				todos = [];
 				// `nextId` deliberately survives a clear: item ids are join keys, so they
 				// must never be reused inside one session (a second list's #1 would
@@ -469,9 +693,27 @@ export default function (pi: ExtensionAPI) {
 				if (!text) continue;
 				const status: TodoStatus = raw.status ?? "pending";
 				const prev = prevByText.get(text);
-				const item: Todo = prev ? { ...prev } : { id: nextId++, text, status, elapsedMs: 0 };
+				// checkpoints are mandatory since wire v3: an omitted checkpoint gets the
+				// default (fallback-only, PI_WORKFEED_CHECKPOINT_ROUNDS rounds)
+				const checkpoint = normalizeCheckpoint(raw.checkpoint);
+				const item: Todo = prev ? { ...prev, checkpoint } : { id: nextId++, text, status, elapsedMs: 0, checkpoint };
 				applyStatus(item, status, now);
 				next.push(item);
+			}
+
+			// wire v3 lifecycle: create for new items, modify when an existing item's
+			// checkpoint actually changed, deactivate for items dropped by this write
+			for (const item of next) {
+				const sig = checkpointSigOf(item);
+				const before = lastCheckpointSig.get(item.id);
+				if (before === undefined) journalCheckpoint("create", item);
+				else if (before !== sig) journalCheckpoint("modify", item);
+				lastCheckpointSig.set(item.id, sig);
+			}
+			for (const gone of dropped) {
+				journalCheckpoint("deactivate", gone);
+				lastCheckpointSig.delete(gone.id);
+				watch.delete(gone.id);
 			}
 
 			const actives = next.filter((t) => t.status === "in_progress");
@@ -481,11 +723,15 @@ export default function (pi: ExtensionAPI) {
 			publish(ctx as ExtensionContext);
 
 			const warn = actives.length > 1 ? `\n(note: ${actives.length} items are in_progress; keep one)` : "";
+			const degraded = next.filter((t) => t.checkpoint.signal?.kind === "pattern" && !CONTENT_OK);
+			const degradeNote = degraded.length
+				? `\n(warning: PI_WORKFEED_CONTENT=0 — the pattern signal${degraded.length === 1 ? "" : "s"} of item${degraded.length === 1 ? "" : "s"} ${degraded.map((t) => `#${t.id}`).join(", ")} cannot match without content; those checkpoints degrade to fallback-only)`
+				: "";
 			const droppedNote = dropped.length
 				? `\n(warning: ${dropped.length} old item${dropped.length === 1 ? "" : "s"} omitted from this write — ${dropped.map((t) => `#${t.id} ${t.text}`).join("; ")}. They were removed. Use action=update to change status without re-sending the list.)`
 				: "";
 			return {
-				content: [{ type: "text", text: `${listText(todos, now)}${warn}${droppedNote}` }],
+				content: [{ type: "text", text: `${listText(todos, now)}${warn}${degradeNote}${droppedNote}` }],
 				details: {
 					action,
 					todos: [...todos],

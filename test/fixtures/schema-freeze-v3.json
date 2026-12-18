@@ -35,6 +35,23 @@
 			"phaseRules": []
 		},
 		{
+			"t": "checkpoint",
+			"required": [
+				"op",
+				"t"
+			],
+			"properties": [
+				"fallback",
+				"itemId",
+				"op",
+				"rounds",
+				"signal",
+				"t",
+				"trigger"
+			],
+			"phaseRules": []
+		},
+		{
 			"t": "compact",
 			"required": [
 				"t"

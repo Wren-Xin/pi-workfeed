@@ -197,6 +197,27 @@
       "required": ["t", "reason"]
     },
     {
+      "properties": {
+        "t": { "const": "checkpoint" },
+        "op": { "enum": ["create", "modify", "deactivate", "fire"], "description": "lifecycle step; one row per step — create/modify on the todo write, deactivate on complete/clear/drop, fire on reminder" },
+        "itemId": { "type": "integer", "minimum": 1, "description": "work item the checkpoint belongs to" },
+        "signal": {
+          "type": "object",
+          "description": "progress signal as declared; absent = fallback-only",
+          "required": ["kind", "value"],
+          "properties": {
+            "kind": { "enum": ["tool", "command", "pattern"] },
+            "value": { "type": "string", "maxLength": 120 }
+          },
+          "additionalProperties": false
+        },
+        "fallback": { "type": "integer", "minimum": 1, "maximum": 20, "description": "turn bound without a todo update" },
+        "trigger": { "enum": ["signal", "fallback"], "description": "fire rows only: which bound tripped" },
+        "rounds": { "type": "integer", "minimum": 0, "description": "fire rows only: turns without an update at fire time" }
+      },
+      "required": ["t", "op"]
+    },
+    {
       "description": "carried for mixed-log validation only — normative companion for evidence is workfeed-event-v2.schema.json",
       "properties": {
         "v": { "const": 2 },
