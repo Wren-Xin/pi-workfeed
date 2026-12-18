@@ -89,10 +89,10 @@ const noEv = buildDigest(aggregate(parseLogDetailed([
 hasNot("no evidence: no section", noEv, "## completion evidence");
 hasNot("no evidence: no '0 collected' line", noEv, "collected: 0");
 
-// ---- 5. a truly unknown wire version is still rejected (v1/v2 are the only readers) ----
+// ---- 5. a truly unknown wire version is still rejected (readers accept v=1/2/3) ----
 const unknownV = parseLogDetailed([v1("session", {}), v1("prompt", { chars: 1, task: 1 }), JSON.stringify({ v: 9, ts: TS, sid: "flow", task: 1, t: "prompt", chars: 1 })].join("\n"));
 check("reader rejects v=9", unknownV.integrity.badEnvelope.length, 1);
-has("reader names both supported versions", unknownV.integrity.badEnvelope[0].reason, "understands v=1 and v=2");
+has("reader names the supported versions", unknownV.integrity.badEnvelope[0].reason, "understands v=1, v=2 and v=3");
 check("reader keeps the v1 lines", unknownV.events.length, 2);
 
 console.log(failures === 0 ? "RESULT: PASS" : `RESULT: FAIL (${failures})`);

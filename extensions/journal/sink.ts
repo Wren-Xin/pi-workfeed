@@ -57,6 +57,8 @@ export interface SinkContext {
 	cwd: string;
 	task: number;
 	item?: number;
+	/** writing process id; defaults to process.pid when unset (wire v3 envelope) */
+	pid?: number;
 }
 
 const emptyContext = (): SinkContext => ({ logPath: "", digestPath: "", sid: "unknown", cwd: "", task: 0 });
@@ -111,10 +113,21 @@ const restrict = () => {
 	}
 };
 
-/** The four join keys, identical to the producer's original inlined envelope. */
+/** The four join keys plus the v3 process id, identical to the producer's original inlined envelope. */
 function envelope(event: Record<string, unknown>, v: number, ts: number): string {
 	if (!state.ctx) throw new Error("workfeed sink is not bound to a log");
-	return JSON.stringify({ v, ts, sid: state.ctx.sid, task: state.ctx.task, ...(state.ctx.item ? { item: state.ctx.item } : {}), ...event });
+	// wire v3: every line carries the writing process's pid, so overlapping writes
+	// (a restart lets two processes append to one file) stay attributable. The
+	// session event already carried pid; since v3 the envelope carries it on ALL lines.
+	return JSON.stringify({
+		v,
+		ts,
+		sid: state.ctx.sid,
+		task: state.ctx.task,
+		pid: state.ctx.pid ?? process.pid,
+		...(state.ctx.item ? { item: state.ctx.item } : {}),
+		...event,
+	});
 }
 
 /** Ordinary single-row write. Failure notifies once and never throws. */
@@ -215,4 +228,28 @@ export function writeComplete(snapshot: unknown, evidence?: EvidenceFields): voi
 	// keep the de-dup signature in step with the ordinary writer
 	state.lastTodoLine = JSON.stringify(items);
 	setEnvelope({ item: activeItem });
+}
+
+/**
+ * Wire v3: record that a completion FAILED to persist. Called from the todo
+ * extension's `action=complete` catch path — the todo row was NOT written and
+ * the item stays open. Best effort by design: if the append itself just failed
+ * once it will probably fail again, so this write never throws and never
+ * notifies twice; its only job is to leave a trace where the ordinary failure
+ * path previously vanished ("the model said retry" with no evidence at all).
+ */
+export function writeEvidenceFailed(fields: { item?: number; reason: string }): void {
+	if (!state.ctx?.logPath) return;
+	try {
+		write(
+			{
+				t: "evidence_failed",
+				...(fields.item !== undefined ? { item: fields.item } : {}),
+				reason: stripSecrets(fields.reason).slice(0, 300),
+			},
+			3,
+		);
+	} catch {
+		/* the trace must never break the error path it serves */
+	}
 }

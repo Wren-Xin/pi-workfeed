@@ -2,7 +2,9 @@
 /**
  * The wire format is a protocol, so it gets a protocol test.
  *
- *  1. every line of the shipped fixtures satisfies schemas/workfeed-event-v1.schema.json
+ *  1. every line of the shipped fixtures satisfies schemas/workfeed-event-v3.schema.json
+ *     (the producer's write version since 0.3.0; the frozen v1/v2 files are validated by
+ *     the freeze test and by schema-docs history)
  *  2. every event type documented in the schema appears in the all-events fixture
  *  3. the doc's claims about join keys hold on the fixtures (task monotonic, item ids unique)
  *
@@ -24,7 +26,7 @@ const check = (name, actual, expected) => {
 	console.log(`${ok ? "ok  " : "FAIL"} ${name}: ${JSON.stringify(actual)}${ok ? "" : ` (expected ${JSON.stringify(expected)})`}`);
 };
 
-const schema = JSON.parse(readFileSync(join(root, "schemas", "workfeed-event-v1.schema.json"), "utf8"));
+const schema = JSON.parse(readFileSync(join(root, "schemas", "workfeed-event-v3.schema.json"), "utf8"));
 
 const typesOk = (value, type) => {
 	switch (type) {

@@ -90,16 +90,21 @@ const EVENT_TYPES = new Set([
 	"shutdown",
 	// wire v2: completion evidence, appended atomically with a completed todo row
 	"evidence",
+	// wire v3: a completion that could not be persisted (the todo row was NOT written)
+	"evidence_failed",
+	// wire v3: checkpoint lifecycle and firing (0.3.0 checkpoint mechanism)
+	"checkpoint",
 ]);
 
 /**
  * Envelope check from the protocol, kept here so a consumer can reuse it.
- * R1: compatibility reading spans all four layers, so this reader accepts BOTH
- * v=1 (the frozen original stream) and v=2 (evidence lines). Only the producer's
- * write version is pinned; a log legitimately mixes the two.
+ * R1: compatibility reading spans all four layers, so this reader accepts
+ * v=1 (the frozen original stream), v=2 (evidence lines) and v=3 (pid envelope,
+ * turn diagnostics, evidence_failed). Only the producer's write version is
+ * pinned; a log legitimately mixes all three.
  */
 function envelopeError(e: Record<string, unknown>): string | null {
-	if (e.v !== 1 && e.v !== 2) return `v=${String(e.v)} (this reader understands v=1 and v=2)`;
+	if (e.v !== 1 && e.v !== 2 && e.v !== 3) return `v=${String(e.v)} (this reader understands v=1, v=2 and v=3)`;
 	if (!Number.isInteger(e.ts) || (e.ts as number) < 0) return "ts is not a non-negative integer";
 	if (typeof e.sid !== "string" || e.sid.length === 0) return "sid is not a non-empty string";
 	if (!Number.isInteger(e.task) || (e.task as number) < 0) return "task is not a non-negative integer";

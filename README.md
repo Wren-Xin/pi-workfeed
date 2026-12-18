@@ -46,8 +46,8 @@ The arrows only go one way. The extensions write the log, and the digest is comp
 Every line carries four join keys: `v`, `sid`, `task`, `item`. Here is the same call at `start` and at `end`, verbatim from a real session (only the session id is shortened, nothing else edited):
 
 ```json
-{"v":1,"ts":1794306999849,"sid":"<sid>","task":1,"item":1,"t":"tool","phase":"start","id":"call_00_ET_8lw2J5KaRKaxvp6nfIEi3067","name":"edit","args":{"path":"note.txt"}}
-{"v":1,"ts":1794306999854,"sid":"<sid>","task":1,"item":1,"t":"tool","phase":"end","id":"call_00_ET_8lw2J5KaRKaxvp6nfIEi3067","name":"edit","durMs":4,"wallMs":5,"isError":false,"outBytes":45,"out":"Successfully replaced 1 block(s) in note.txt."}
+{"v":3,"ts":1794306999849,"sid":"<sid>","task":1,"item":1,"pid":4242,"t":"tool","phase":"start","id":"call_00_ET_8lw2J5KaRKaxvp6nfIEi3067","name":"edit","args":{"path":"note.txt"}}
+{"v":3,"ts":1794306999854,"sid":"<sid>","task":1,"item":1,"pid":4242,"t":"tool","phase":"end","id":"call_00_ET_8lw2J5KaRKaxvp6nfIEi3067","name":"edit","durMs":4,"wallMs":5,"isError":false,"outBytes":45,"out":"Successfully replaced 1 block(s) in note.txt."}
 ```
 
 - `t` is the event type, `ts` is epoch milliseconds, and `id` is what joins the two lines.

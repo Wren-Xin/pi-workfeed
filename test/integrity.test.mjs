@@ -61,13 +61,14 @@ try {
 	has("corrupt middle: digest counts dropped", midMd, "4 lines, 1 dropped (1 unparsable, 0 violating the envelope)");
 
 	// ---- 3. envelope violations: the producer broke the protocol ----
-	// R1: this reader accepts BOTH v=1 and v=2 (evidence lines are v=2), so the
-	// "unknown version" case now uses v=3. A truly missing v is still rejected.
-	const bad = [base("session", { v: 3 }), JSON.stringify({ ts: 1, sid: "x", task: 1, t: "prompt", chars: 1 }), base("prompt", { chars: 5 })].join("\n");
+	// R1: this reader accepts v=1, v=2 (evidence lines) and v=3 (the producer's write
+	// version since the 0.3 line), so the "unknown version" case uses v=9. A truly
+	// missing v is still rejected.
+	const bad = [base("session", { v: 9 }), JSON.stringify({ ts: 1, sid: "x", task: 1, t: "prompt", chars: 1 }), base("prompt", { chars: 5 })].join("\n");
 	const badParsed = parseLogDetailed(bad);
 	check("bad envelope: only the valid line survives", badParsed.events.length, 1);
 	check("bad envelope: two rejections", badParsed.integrity.badEnvelope.length, 2);
-	has("bad envelope: reason names the version", badParsed.integrity.badEnvelope[0].reason, "v=3");
+	has("bad envelope: reason names the version", badParsed.integrity.badEnvelope[0].reason, "v=9");
 	has("bad envelope: reason names the missing key", badParsed.integrity.badEnvelope[1].reason, "v=");
 	const badPath = join(dir, "bad.jsonl");
 	writeFileSync(badPath, bad, "utf8");

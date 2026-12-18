@@ -54,8 +54,12 @@ const live = {
 		.sort((a, b) => (a.t < b.t ? -1 : 1)),
 };
 
-check("wire version still 1 (frozen)", live.schemaVersion, 1);
-check("the producer still writes SCHEMA_VERSION = 1", /const SCHEMA_VERSION = 1;/.test(indexTs), true);
+check("wire version still 1 in the frozen v1 file", live.schemaVersion, 1);
+// The producer moved to wire v3 on 2026-12-18 (pid envelope, turn diagnostics,
+// settle.abortedReason, evidence_failed) — a deliberate, documented decision
+// (docs/schema.md §14): the v1 schema file and this snapshot stay byte-frozen,
+// and the v3 file gets its own snapshot below in the same commit.
+check("the producer now writes SCHEMA_VERSION = 3", /const SCHEMA_VERSION = 3;/.test(indexTs), true);
 check("frozen snapshot is itself the v1 snapshot", frozen.schemaVersion, 1);
 
 const frozenTypes = frozen.events.map((e) => e.t);
@@ -84,6 +88,42 @@ for (const ev of live.events) {
 	} else {
 		check(`${name} fields/required unchanged`, true, true);
 	}
+}
+
+// ---- wire v3: the producer's write version gets the same freeze discipline ----
+// From now on, "no new field before a deliberate version decision" applies to v3
+// exactly as it applied to v1: the summary below is snapshotted in
+// test/fixtures/schema-freeze-v3.json and rebuilt from
+// schemas/workfeed-event-v3.schema.json on every run.
+const schema3 = JSON.parse(readFileSync(join(root, "schemas", "workfeed-event-v3.schema.json"), "utf8"));
+const frozen3 = JSON.parse(readFileSync(join(here, "fixtures", "schema-freeze-v3.json"), "utf8"));
+
+const live3 = {
+	producerVersion: 3,
+	acceptedVersions: [...schema3.properties.v.enum].sort(),
+	envelope: { required: [...schema3.required].sort(), properties: names(schema3) },
+	events: schema3.oneOf
+		.map((br) => ({
+			t: br.properties.t.const,
+			required: [...(br.required ?? [])].sort(),
+			properties: names(br),
+			phaseRules: (br.allOf ?? []).map((al) => ({
+				ifPhase: al.if.properties.phase.const,
+				thenRequired: [...al.then.required].sort(),
+			})),
+		}))
+		.sort((a, b) => (a.t < b.t ? -1 : 1)),
+};
+
+check("v3 producer version is 3", live3.producerVersion, frozen3.producerVersion);
+check("v3 reader accepts exactly v∈{2,3} (plus frozen v1)", live3.acceptedVersions, frozen3.acceptedVersions);
+check("v3 envelope requires pid", live3.envelope.required.includes("pid"), true);
+check("v3 envelope fields unchanged (names and required)", live3.envelope, frozen3.envelope);
+check("no v3 event type was added or removed", live3.events.map((e) => e.t), frozen3.events.map((e) => e.t));
+for (const ev of live3.events) {
+	const was = frozen3.events.find((e) => e.t === ev.t);
+	if (!was) continue;
+	check(`v3 event '${ev.t}' fields/required unchanged`, ev, was);
 }
 
 // The freeze is about the wire format, not about the producer's internals: a new key may

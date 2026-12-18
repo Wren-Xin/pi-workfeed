@@ -408,6 +408,10 @@ export default function (pi: ExtensionAPI) {
 					// Disk failed: undo the in-memory change so the todo is NOT marked
 					// completed, and say so plainly. The model can retry.
 					Object.assign(item, before);
+					// wire v3: leave a trace where the failure used to vanish. The row was
+					// not written, so this append is the ONLY record that a completion was
+					// even attempted — digest counts it, and the retry story becomes checkable.
+					sink.writeEvidenceFailed({ item: id, reason: `completion not persisted: ${(err as Error).message}` });
 					return {
 						content: [{ type: "text", text: `error: completion was not recorded — ${(err as Error).message}. The item is still open; retry action=complete.` }],
 						details: { action, todos: [...todos], nextId, error: `evidence write failed: ${(err as Error).message}` } as TodoDetails,

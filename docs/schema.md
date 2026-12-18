@@ -1,9 +1,12 @@
-# Workfeed wire format v1 — protocol specification
+# Workfeed wire format v3 — protocol specification
 
-**Status:** normative for `schemaVersion = 1`. The wire version is its own axis and does not
-follow the package version (§10), so this document applies to every release that ships
-`v: 1` — see `docs/versioning.md`.
-**Machine-readable form:** [`../schemas/workfeed-event-v1.schema.json`](../schemas/workfeed-event-v1.schema.json).
+**Status:** normative for `schemaVersion = 3` (the producer's write version since the wire v3 bump).
+The wire version is its own axis and does not follow the package version (§10), so this
+document applies to every release that ships `v: 3` — see `docs/versioning.md`. The frozen
+`v: 1` / `v: 2` contracts remain readable and are unchanged; their machine files are
+[`../schemas/workfeed-event-v1.schema.json`](../schemas/workfeed-event-v1.schema.json) and
+[`../schemas/workfeed-event-v2.schema.json`](../schemas/workfeed-event-v2.schema.json).
+**Machine-readable form:** [`../schemas/workfeed-event-v3.schema.json`](../schemas/workfeed-event-v3.schema.json).
 
 This is a protocol, not a feature tour. If you write a consumer (an analyzer, an importer,
 another agent), the tables below are what you may rely on; anything not stated here is
@@ -13,18 +16,18 @@ are used in their RFC 2119 sense.
 A producer that violates an invariant in §5 is buggy, and the correct consumer behaviour is
 to detect it (see §11), not to silently average it away.
 
-## Freeze (applies to every release that ships `v: 1`)
+## Freeze (applies to every release that ships `v: 1`, and to `v: 3` the same way)
 
-`schemaVersion = 1` is **frozen**: no new fields and no new event types are added before the
-first release. The frozen contract is stored as a snapshot
-(`test/fixtures/schema-freeze-v1.json`) and `test/schema-freeze.test.mjs` rebuilds that
-summary from the machine schema and compares it field by field, so an accidental addition
-fails the suite instead of slipping into a consumer's parser.
+`schemaVersion = 1` is **frozen forever**: its machine file
+(`workfeed-event-v1.schema.json`) and snapshot (`test/fixtures/schema-freeze-v1.json`) are
+untouched, and `test/schema-freeze.test.mjs` still rebuilds that summary field by field.
+Since the wire v3 bump the producer writes `v: 3`, and `v: 3` lives under the same discipline with its
+own snapshot (`test/fixtures/schema-freeze-v3.json`).
 
-Changing it is allowed, but it is a version decision, not a patch: bump the wire version per
-`docs/versioning.md`, ship the new version beside v1, and update the snapshot in the same
-commit. Fields may still be documented better, and the *digest* — a derived view — may grow
-new lines without touching this document.
+Changing a wire format is allowed, but it is a version decision, not a patch: bump the wire
+version per `docs/versioning.md`, ship the new version beside the frozen ones, and update
+the snapshot in the same commit. Fields may still be documented better, and the *digest* —
+a derived view — may grow new lines without touching this document.
 
 ## 1. Transport and file layout
 
@@ -61,8 +64,8 @@ ${PI_WORKFEED_DIR:-~/.pi/agent/logs}/<YYYY-MM-DD>/
   a producer bug: reject the line, report it with a reason.
 - An **unknown `t`** is normal forward compatibility: keep the line, label it, and do not
   let it contribute to any aggregate you do not understand.
-- A parser MUST skip lines whose `v` is not `1` **or** unknown, rather than guessing their
-  meaning.
+- A parser MUST skip lines whose `v` is not `1`, `2` or `3` (or unknown), rather than
+  guessing their meaning.
 - Unknown keys MUST be tolerated (forward compatibility). Absent keys MUST be treated as
   "not recorded", never as a default value.
 
@@ -70,11 +73,12 @@ ${PI_WORKFEED_DIR:-~/.pi/agent/logs}/<YYYY-MM-DD>/
 
 | Field | Type | Req | Constraints |
 |---|---|---|---|
-| `v` | integer | yes | exactly `1` for this document |
+| `v` | integer | yes | `3` for this document's producer; frozen `1`/`2` lines remain readable (§13, §14) |
 | `ts` | integer | yes | epoch milliseconds, non-decreasing within a file |
 | `sid` | string | yes | non-empty session id, constant within a file |
 | `task` | integer | yes | ≥ `0`; `0` only before the first user prompt; **non-decreasing**, incremented once per user prompt |
 | `item` | integer | no | ≥ `1`; id of the work item that was `in_progress`; absent when none |
+| `pid` | integer | yes | process id of the writing process — new in v3; lets overlapping writes (restart, re-run) be attributed to their process. v1/v2 lines carry it only on `session` |
 | `t` | string | yes | one of the event types in §4 |
 
 `task` and `item` are the **join keys**. Their guarantees:
@@ -174,6 +178,8 @@ No extra fields. Marks the agent loop beginning after a `prompt`.
 | `end` | `stopReason` | string | opt | provider stop reason |
 | `end` | `usage` | object | opt | raw provider usage, passed through (`input`, `output`, `cacheRead`, `cacheWrite`, `totalTokens`…) |
 | `end` | `tools` | integer | opt | tool calls executed in this turn |
+| `end` | `provider` | string | opt | provider serving this turn (v3) — joins with `turn.start` model for model-switch attribution |
+| `end` | `error` | object | opt | failed-turn diagnostic (v3): `{class, message≤200, code?, retryable?, attempt?}`, scrubbed; `code`/`retryable`/`attempt` are reserved slots a producer MUST NOT write until documented; absent when the turn did not fail |
 
 `usage` is the provider's own object and MUST be treated as producer-specific; use
 `settle.tokens` for normalized numbers (§8).
@@ -284,6 +290,7 @@ this is what keeps "duration 0 with the previous task's counters" from existing)
 |---|---|---|---|
 | `taskMs` | integer | yes | `prompt`→`agent_settled` wall clock |
 | `aborted` | boolean | yes | whether the turn was aborted |
+| `abortedReason` | string | opt | why the task did not run to completion (v3): `restart` \| `timeout` \| `user_interrupt` \| …; present only alongside `aborted: true`, absent (not null) when the producer cannot say |
 | `turns` | integer | yes | turns in this task |
 | `tools` | integer | yes | tool calls in this task |
 | `tokens` | object | yes | normalized buckets, next table |
@@ -309,6 +316,17 @@ this is what keeps "duration 0 with the previous task's counters" from existing)
 | `lastTaskMs` | integer | opt | last task duration seen by that process |
 
 These are process-local counters and MUST NOT be used as session aggregates (§9).
+
+### `evidence_failed`
+
+New in wire v3 (§14). Written by `action=complete` when the atomic todo+evidence append
+FAILS: the todo row was not written, the item stays open, and this row is the only trace
+that a completion was even attempted.
+
+| Field | Type | Req | Notes |
+|---|---|---|---|
+| `item` | integer | opt | work item whose completion could not be persisted |
+| `reason` | string | yes | scrubbed failure reason, ≤300 chars |
 
 ## 5. Invariants
 
@@ -416,7 +434,7 @@ The digest is a projection of the log: `parse → aggregate → buildDigest`
 - **Additive** fields do not bump `v`: consumers tolerate unknown keys.
 - A producer MUST NOT reuse a field name for a different meaning within `v = 1`.
 - Consumers MUST reject unknown `v` values (§2) rather than best-effort parse them. As of
-  wire v2 the reader accepts exactly `v ∈ {1, 2}`; everything else is still rejected. See §13.
+  wire v3 the reader accepts exactly `v ∈ {1, 2, 3}`; everything else is still rejected. See §13–§14.
 - The wire version is only **one of three independent axes**. It does not follow the npm
   package version, and neither follows a git tag: see `docs/versioning.md` for how the three
   relate, when each moves, and the release checklist that keeps them from drifting apart.
@@ -441,10 +459,14 @@ failure mode, not a hypothetical:
 10. Use `settle.tokens.total` as-is (already normalized); do not re-derive a "better" total.
 11. Never use `shutdown` counters as session totals.
 12. Never compare `task`/`item` values across sessions; see the scope table in §3.
-13. Accept `v ∈ {1,2}`: a `v:2` line is the `t:"evidence"` event added in §13. Do not reject
-    it as an unknown version, and do not fold it into the `t:"todo"` row beside it — the two
-    lines are separate events sharing one append and one `ts`.
-14. Treat evidence as a **self-reported lead**, not verification: a completed todo with no
+13. Accept `v ∈ {1,2,3}`: a `v:2` line is the `t:"evidence"` event added in §13; a `v:3`
+    line is a wire-v3 producer line (§14). Do not reject them as unknown versions, and do
+    not fold an evidence line into the `t:"todo"` row beside it — the two are separate
+    events sharing one append and one `ts`.
+14. Attribute overlapping writes with `pid` (v3): a restart lets two processes append to
+    one file; since v3 every line names its writer. Two lines in the same window with
+    different `pid` are overlap, not corruption.
+15. Treat evidence as a **self-reported lead**, not verification: a completed todo with no
     paired evidence line is *not collected*, a neutral state — not a failure, an incomplete
     task, or a protocol violation. Coverage counts only the evidence lines actually present;
     never render a confidence score or a "verified" verdict.
@@ -511,3 +533,50 @@ Machine contract: `schemas/workfeed-event-v2.schema.json`.
 
 The body text is optional and is deliberately absent from the digest: it stays in the JSONL
 truth layer, where a consumer that wants it can read it (subject to the privacy mode in §3).
+
+## 14. Wire v3 — attribution & diagnostics (v1/v2 stay frozen)
+
+Wire v3 is the producer's write version since the wire v3 bump. It changes four things and freezes
+them the way v1 was frozen (snapshot `test/fixtures/schema-freeze-v3.json`). The 11
+original types (v1) and `evidence` (v2) remain readable; a single log legitimately mixes
+v1, v2 and v3 lines. Machine contract: `schemas/workfeed-event-v3.schema.json`.
+
+1. **Envelope `pid` (every line).** Since v3 every line names the process that wrote it.
+   A restart lets an old process and a new one append to the same file side by side; with
+   `pid` a consumer can attribute overlapping writes instead of guessing. The `session`
+   event already carried `pid` in v1 — from v3 the envelope carries it on ALL lines,
+   including `evidence`.
+
+2. **`turn.end` gains `provider` and `error`.** `provider` joins with `turn.start`'s
+   `model` so a mid-task model/provider switch is attributable per turn without replay
+   guesswork. `error` is a failed-turn diagnostic: `{class, message, code?, retryable?,
+   attempt?}` where `message` is clipped to 200 chars and scrubbed. `code`, `retryable`
+   and `attempt` are **reserved slots**: the schema declares them so a v3 patch may fill
+   them, but the producer writes only `class` and `message` until they are documented
+   here first. `error` is absent when the turn did not fail — absence is not zero (§6).
+
+3. **`settle.abortedReason`.** When `aborted` is true and the producer knows why, the
+   reason travels as a short token (`restart` | `timeout` | `user_interrupt` | …).
+   Producer-specific tokens are allowed; the boolean `aborted` keeps its v1 meaning and
+   is unchanged.
+
+4. **New event `t:"evidence_failed"`** (always `v = 3`). Written by `action=complete`
+   when the atomic todo+evidence append FAILS: the todo row was not written and the item
+   stays open, and this row is the only trace that a completion was even attempted.
+   Before v3 such a failure vanished — the model said "retry" with no evidence at all.
+
+| Field | Req | Meaning |
+|---|---|---|
+| `v` | yes | const `3` |
+| `ts` | yes | epoch ms |
+| `sid` | yes | session id |
+| `task` | yes | user-instruction index |
+| `pid` | yes | writing process (envelope, v3) |
+| `item` | opt | work item whose completion failed |
+| `t` | yes | const `evidence_failed` |
+| `reason` | yes | scrubbed failure reason, ≤300 chars |
+
+**Consumer rules for v3 (in addition to §11):** read `v ∈ {1,2,3}`; use `pid` to
+attribute overlaps (rule 14); treat `error`/`abortedReason` as diagnostics, never as
+aggregates; count `evidence_failed` lines as failed completions, distinct from "no
+evidence" (absence) — the digest keeps the two apart.

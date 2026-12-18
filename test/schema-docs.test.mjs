@@ -28,7 +28,10 @@ const check = (name, actual, expected) => {
 };
 
 const md = read("docs/schema.md");
-const schema = JSON.parse(read("schemas/workfeed-event-v1.schema.json"));
+// The producer's write contract lives in the v3 schema since 0.3.0; the v1/v2 files
+// stay frozen (their prose lives in the history sections of schema.md and their
+// freeze discipline is schema-freeze.test.mjs's job).
+const schema = JSON.parse(read("schemas/workfeed-event-v3.schema.json"));
 
 // ---------------------------------------------------------------------------
 // prose side
@@ -123,6 +126,9 @@ for (const entry of prose.values()) if (entry.required.size === 0) entry.require
 const machine = new Map();
 for (const branch of schema.oneOf) {
 	const t = branch.properties.t.const;
+	// `evidence` is documented by §13 (wire v2, normative companion
+	// workfeed-event-v2.schema.json), not by the §4 catalog — skip it here.
+	if (t === "evidence") continue;
 	const fields = new Set(Object.keys(branch.properties).filter((k) => k !== "t" && k !== "phase"));
 	const base = new Set((branch.required ?? []).filter((k) => k !== "t" && k !== "phase"));
 	const byPhase = new Map();
@@ -139,7 +145,7 @@ for (const branch of schema.oneOf) {
 // ---------------------------------------------------------------------------
 const allTypes = [...new Set([...prose.keys(), ...machine.keys()])].sort();
 check("every event type is described on both sides", allTypes.filter((t) => !prose.has(t) || !machine.has(t)), []);
-check("twelve event types", allTypes.length, 12);
+check("thirteen event types (v1's twelve + evidence_failed)", allTypes.length, 13);
 
 const fieldDrift = [];
 for (const t of allTypes) {
@@ -238,7 +244,10 @@ for (const line of (sampleBlocks[0] ?? "").split("\n").filter((l) => l.trim())) 
 	const allowed = new Set([...Object.keys(branch.properties), ...Object.keys(schema.properties)]);
 	for (const k of Object.keys(ev)) if (!allowed.has(k)) badField.push(`${ev.t}:${k}`);
 	for (const k of schema.required) if (!(k in ev)) badEnvelope.push(k);
-	if (ev.v !== 1) badEnvelope.push("v != 1");
+	// since wire v3 the producer writes v=3 with the pid envelope; the sample must
+	// show the format the code actually emits, not a historical one
+	if (ev.v !== 3) badEnvelope.push("v != 3");
+	if (typeof ev.pid !== "number") badEnvelope.push("pid missing");
 	// every line carries the join keys the digest promises
 	for (const k of ["sid", "task"]) if (typeof ev[k] === "undefined") badEnvelope.push(k);
 }

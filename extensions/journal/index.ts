@@ -5,12 +5,13 @@
  *   ~/.pi/agent/logs/<YYYY-MM-DD>/workfeed-<sid>.jsonl        真值层，一行一事件
  *   ~/.pi/agent/logs/<YYYY-MM-DD>/workfeed-<sid>.digest.md   派生层，聚合事实，可随时重算
  *
- * Every line carries the same four keys, so tasks / turns / tool calls / tokens
+ * Every line carries the same join keys, so tasks / turns / tool calls / tokens
  * can be joined without guessing:
- *   v     schema version (1)
+ *   v     schema version (3: pid envelope, turn diagnostics, abortedReason, evidence_failed)
  *   sid   session id
  *   task  1-based user-instruction index
  *   item  work item id currently in_progress (source-neutral; absent when none)
+ *   pid   process id of the writer (wire v3) — overlapping restarts stay attributable
  *
  * Environment:
  *   PI_WORKFEED_DIR      log root (default ~/.pi/agent/logs)
@@ -33,7 +34,7 @@ import { fmtDur, type TokenBuckets } from "./digest.ts";
 import { rebuildDigest, resumeState } from "./replay.ts";
 import * as sink from "./sink.ts";
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 3;
 /** logs are sensitive: owner-only, best effort (Windows honours this partially) */
 const FILE_MODE = 0o600;
 const DIR_MODE = 0o700;
@@ -295,7 +296,7 @@ export default function (pi: ExtensionAPI) {
 	 */
 	/** Mirror the journal's mutable envelope baseline into the shared sink. */
 	const syncSink = () => {
-		sink.setContext({ sid, cwd, task, item, logPath, digestPath });
+		sink.setContext({ sid, cwd, task, item, logPath, digestPath, pid: process.pid });
 		sink.setNotify((msg) => {
 			if (uiCtx?.hasUI) uiCtx.ui.notify(msg, "error");
 		});
@@ -485,6 +486,18 @@ export default function (pi: ExtensionAPI) {
 					? reported
 					: (usage.input ?? 0) + (usage.output ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
 		}
+		// wire v3 diagnostics: a failed turn carries an `error` object instead of forcing
+		// the reader to guess from a 305s duration. pi surfaces the failure text in
+		// `errorMessage` (session_compact_failed pattern) or on the message itself;
+		// nothing there ⇒ no `error` field (absence is not zero, §6).
+		const errText = (e as { errorMessage?: string }).errorMessage ?? (e.message as { error?: string } | undefined)?.error;
+		const errObj =
+			typeof errText === "string" && errText
+				? {
+						class: e.outcome === "error" ? "error" : "failed",
+						message: stripSecrets(errText).slice(0, 200),
+					}
+				: undefined;
 		write({
 			t: "turn",
 			phase: "end",
@@ -494,6 +507,8 @@ export default function (pi: ExtensionAPI) {
 			stopReason: e.message?.stopReason,
 			usage,
 			tools: e.toolResults?.length ?? 0,
+			provider: ctx.model?.provider,
+			...(errObj ? { error: errObj } : {}),
 		});
 		turnStartTs = 0;
 		turns += 1;
@@ -632,7 +647,19 @@ export default function (pi: ExtensionAPI) {
 		taskCount += 1;
 		taskStartTs = 0;
 		taskActive = false;
-		write({ t: "settle", taskMs: ms, aborted: !!e.aborted, turns, tools, tokens: { ...tokens } });
+		// wire v3: say WHY the task did not run to completion, when we know. pi reports
+		// an abort reason on the settle event; absent reason stays absent (§6) — the
+		// boolean `aborted` alone is the v1 contract and is kept unchanged.
+		const abortedReason = (e as { abortReason?: string; reason?: string }).abortReason ?? (e as { reason?: string }).reason;
+		write({
+			t: "settle",
+			taskMs: ms,
+			aborted: !!e.aborted,
+			...(e.aborted && abortedReason ? { abortedReason: String(abortedReason).slice(0, 120) } : {}),
+			turns,
+			tools,
+			tokens: { ...tokens },
+		});
 		// Counters belong to the task that just closed: reset so nothing leaks into it.
 		turns = 0;
 		tools = 0;

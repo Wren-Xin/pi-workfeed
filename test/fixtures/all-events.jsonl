@@ -1,15 +1,19 @@
-{"v":1,"ts":1770000000000,"sid":"all-events","task":0,"t":"session","reason":"startup","cwd":"<…>/proj","sessionFile":"<…>/s.jsonl","model":"qwen3-8b","provider":"local-vllm","pid":4242}
-{"v":1,"ts":1770000000500,"sid":"all-events","task":1,"t":"prompt","chars":18,"text":"do the thing","model":"qwen3-8b","thinking":"high"}
-{"v":1,"ts":1770000000600,"sid":"all-events","task":1,"t":"agent_start"}
-{"v":1,"ts":1770000001000,"sid":"all-events","task":1,"item":1,"t":"todo","rev":1,"items":[{"id":1,"status":"in_progress","elapsedMs":0,"text":"wire the log"}]}
-{"v":1,"ts":1770000001200,"sid":"all-events","task":1,"item":1,"t":"turn","phase":"start","turn":0,"model":"qwen3-8b"}
-{"v":1,"ts":1770000001500,"sid":"all-events","task":1,"item":1,"t":"tool","phase":"start","id":"c1","name":"bash","parent":"c0","args":{"command":"echo hi","timeout":5000}}
-{"v":1,"ts":1770000002500,"sid":"all-events","task":1,"item":1,"t":"tool","phase":"end","id":"c1","name":"bash","durMs":1000,"wallMs":1000,"isError":false,"exitCode":0,"truncated":false,"outBytes":3,"out":"hi\n"}
-{"v":1,"ts":1770000003000,"sid":"all-events","task":1,"item":1,"t":"user_bash","chars":7,"command":"ls -la"}
-{"v":1,"ts":1770000003500,"sid":"all-events","task":1,"item":1,"t":"turn","phase":"end","turn":0,"durMs":2300,"outcome":"continue","stopReason":"toolUse","tools":1,"usage":{"input":100,"output":20,"totalTokens":120}}
-{"v":1,"ts":1770000004000,"sid":"all-events","task":1,"item":1,"t":"provider","status":429,"requestId":"req-abc"}
-{"v":1,"ts":1770000004500,"sid":"all-events","task":1,"item":1,"t":"compact","reason":"manual","before":68000}
-{"v":1,"ts":1770000005000,"sid":"all-events","task":1,"item":1,"t":"compact_failed","reason":"threshold","error":"provider timeout","aborted":false,"willRetry":true}
-{"v":1,"ts":1770000008000,"sid":"all-events","task":1,"item":1,"t":"settle","taskMs":7500,"aborted":false,"turns":1,"tools":1,"tokens":{"input":100,"output":20,"cacheRead":0,"cacheWrite":0,"total":120}}
-{"v":1,"ts":1770000009000,"sid":"all-events","task":0,"t":"session","reason":"resume","cwd":"<…>/proj","sessionFile":"<…>/s.jsonl","model":"qwen3-8b","provider":"local-vllm","pid":4243}
-{"v":1,"ts":1770000010000,"sid":"all-events","task":0,"t":"shutdown","reason":"quit","turns":1,"tools":1,"tasks":1,"lastTaskMs":7500}
+{"v":3,"ts":1770000000000,"sid":"all-events","task":0,"t":"session","reason":"startup","cwd":"<…>/proj","sessionFile":"<…>/s.jsonl","model":"qwen3-8b","provider":"local-vllm","pid":4242}
+{"v":3,"ts":1770000000500,"sid":"all-events","task":1,"t":"prompt","chars":18,"text":"do the thing","model":"qwen3-8b","thinking":"high","pid":4242}
+{"v":3,"ts":1770000000600,"sid":"all-events","task":1,"t":"agent_start","pid":4242}
+{"v":3,"ts":1770000001000,"sid":"all-events","task":1,"item":1,"t":"todo","rev":1,"items":[{"id":1,"status":"in_progress","elapsedMs":0,"text":"wire the log"}],"pid":4242}
+{"v":3,"ts":1770000001200,"sid":"all-events","task":1,"item":1,"t":"turn","phase":"start","turn":0,"model":"qwen3-8b","pid":4242}
+{"v":3,"ts":1770000001500,"sid":"all-events","task":1,"item":1,"t":"tool","phase":"start","id":"c1","name":"bash","parent":"c0","args":{"command":"echo hi","timeout":5000},"pid":4242}
+{"v":3,"ts":1770000002500,"sid":"all-events","task":1,"item":1,"t":"tool","phase":"end","id":"c1","name":"bash","durMs":1000,"wallMs":1000,"isError":false,"exitCode":0,"truncated":false,"outBytes":3,"out":"hi\n","pid":4242}
+{"v":3,"ts":1770000003000,"sid":"all-events","task":1,"item":1,"t":"user_bash","chars":7,"command":"ls -la","pid":4242}
+{"v":3,"ts":1770000003500,"sid":"all-events","task":1,"item":1,"t":"turn","phase":"end","turn":0,"durMs":2300,"outcome":"continue","stopReason":"toolUse","tools":1,"usage":{"input":100,"output":20,"totalTokens":120},"pid":4242}
+{"v":3,"ts":1770000004000,"sid":"all-events","task":1,"item":1,"t":"provider","status":429,"requestId":"req-abc","pid":4242}
+{"v":3,"ts":1770000004500,"sid":"all-events","task":1,"item":1,"t":"compact","reason":"manual","before":68000,"pid":4242}
+{"v":3,"ts":1770000005000,"sid":"all-events","task":1,"item":1,"t":"compact_failed","reason":"threshold","error":"provider timeout","aborted":false,"willRetry":true,"pid":4242}
+{"v":3,"ts":1770000008000,"sid":"all-events","task":1,"item":1,"t":"settle","taskMs":7500,"aborted":false,"turns":1,"tools":1,"tokens":{"input":100,"output":20,"cacheRead":0,"cacheWrite":0,"total":120},"pid":4242}
+{"v":3,"ts":1770000009000,"sid":"all-events","task":0,"t":"session","reason":"resume","cwd":"<…>/proj","sessionFile":"<…>/s.jsonl","model":"qwen3-8b","provider":"local-vllm","pid":4242}
+{"v":3,"ts":1770000010000,"sid":"all-events","task":0,"t":"shutdown","reason":"quit","turns":1,"tools":1,"tasks":1,"lastTaskMs":7500,"pid":4242}
+{"v":3,"ts":1999999999999,"sid":"demo-session","task":1,"pid":4242,"t":"turn","phase":"end","turn":7,"durMs":305000,"outcome":"error","stopReason":"error","tools":0,"provider":"openai","error":{"class":"timeout","message":"request timed out after 300s"}}
+{"v":3,"ts":2000000000000,"sid":"demo-session","task":1,"pid":4242,"t":"settle","taskMs":305000,"aborted":true,"abortedReason":"user_interrupt","turns":8,"tools":3,"tokens":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}
+{"v":3,"ts":2000000000001,"sid":"demo-session","task":1,"pid":4242,"item":2,"t":"evidence_failed","reason":"completion not persisted: EACCES: log file is read-only"}
+{"v":2,"ts":1999999999990,"sid":"demo-session","task":1,"pid":4242,"item":3,"t":"evidence","textChars":14,"text":"tests pass: 12"}

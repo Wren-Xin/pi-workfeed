@@ -43,8 +43,13 @@ check("README roadmap marks this version", roadmapThis?.[1], version);
 // ---- wire version: producer code and machine schema must agree ----
 const indexTs = read("extensions/journal/index.ts");
 const codeWire = Number(indexTs.match(/const SCHEMA_VERSION = (\d+)/)?.[1]);
-const jsonSchema = JSON.parse(read("schemas/workfeed-event-v1.schema.json"));
-check("JSON schema const matches SCHEMA_VERSION", jsonSchema.properties.v.const, codeWire);
+// Since wire v3 the current schema declares the producer's version in an enum
+// (the file also carries the frozen v2 evidence branch for mixed-log validation),
+// while the frozen v1/v2 files keep a `const`. Accept either declaration shape.
+const jsonSchema = JSON.parse(read("schemas/workfeed-event-v3.schema.json"));
+const declared = jsonSchema.properties.v.const ?? jsonSchema.properties.v.enum;
+const declaredOk = Array.isArray(declared) ? declared.includes(codeWire) : declared === codeWire;
+check("JSON schema declares the producer's wire version", declaredOk, true);
 
 const schemaDoc = read("docs/schema.md");
 const docWire = Number(schemaDoc.match(/schemaVersion = (\d+)/)?.[1]);
