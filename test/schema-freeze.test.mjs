@@ -102,6 +102,7 @@ const live3 = {
 	producerVersion: 3,
 	acceptedVersions: [...schema3.properties.v.enum].sort(),
 	envelope: { required: [...schema3.required].sort(), properties: names(schema3) },
+	pidRule: (schema3.allOf ?? []).map((c) => ({ ifVersion: c.if?.properties?.v?.const, thenRequired: [...(c.then?.required ?? [])].sort() })),
 	events: schema3.oneOf
 		.map((br) => ({
 			t: br.properties.t.const,
@@ -117,7 +118,10 @@ const live3 = {
 
 check("v3 producer version is 3", live3.producerVersion, frozen3.producerVersion);
 check("v3 reader accepts exactly v∈{2,3} (plus frozen v1)", live3.acceptedVersions, frozen3.acceptedVersions);
-check("v3 envelope requires pid", live3.envelope.required.includes("pid"), true);
+// pid is a PER-LINE-VERSION rule: required via if v=3 then pid, never flat-required —
+// flat-requiring it would make old v2 evidence lines fail this mixed-log schema.
+check("v3 pid rule is the conditional if-v3-then-pid", live3.pidRule, [{ ifVersion: 3, thenRequired: ["pid"] }]);
+check("pid is not flat-required (old v2 lines stay valid)", live3.envelope.required.includes("pid"), false);
 check("v3 envelope fields unchanged (names and required)", live3.envelope, frozen3.envelope);
 check("no v3 event type was added or removed", live3.events.map((e) => e.t), frozen3.events.map((e) => e.t));
 for (const ev of live3.events) {

@@ -70,6 +70,21 @@ try {
 	check("bad envelope: two rejections", badParsed.integrity.badEnvelope.length, 2);
 	has("bad envelope: reason names the version", badParsed.integrity.badEnvelope[0].reason, "v=9");
 	has("bad envelope: reason names the missing key", badParsed.integrity.badEnvelope[1].reason, "v=");
+
+	// ---- 3b. pid is a per-line-version rule (wire v3) ----
+	// A v3 line without a pid is a producer bug and is rejected; frozen v1/v2 lines
+	// never carried one and are accepted exactly as their own schemas describe.
+	const pidCase = parseLogDetailed([
+		base("session", { v: 3 }), // v3 without pid — rejected
+		base("session"), // v1 without pid — accepted (frozen contract)
+		JSON.stringify({ v: 2, ts: 1770000000001, sid: "integrity", task: 1, t: "evidence", textChars: 3 }), // v2 evidence without pid — accepted
+		JSON.stringify({ v: 3, ts: 1770000000002, sid: "integrity", task: 1, pid: 4242, t: "prompt", chars: 5 }), // v3 with pid — accepted
+		JSON.stringify({ v: 3, ts: 1770000000003, sid: "integrity", task: 1, pid: 0, t: "prompt", chars: 5 }), // v3 pid < 1 — rejected
+	].join("\n"));
+	check("pid rule: two invalid lines rejected", pidCase.integrity.badEnvelope.length, 2);
+	has("pid rule: v3 missing pid names the reason", pidCase.integrity.badEnvelope[0].reason, "must carry a valid pid");
+	has("pid rule: v3 pid=0 names the reason", pidCase.integrity.badEnvelope[1].reason, "must carry a valid pid");
+	check("pid rule: valid v1/v2/v3 lines kept", pidCase.events.length, 3);
 	const badPath = join(dir, "bad.jsonl");
 	writeFileSync(badPath, bad, "utf8");
 	const badMd = rebuildDigest(badPath, { sid: "integrity", cwd: "" });

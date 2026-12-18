@@ -16,7 +16,7 @@
 {"v":3,"ts":1999999999999,"sid":"demo-session","task":1,"pid":4242,"t":"turn","phase":"end","turn":7,"durMs":305000,"outcome":"error","stopReason":"error","tools":0,"provider":"openai","error":{"class":"timeout","message":"request timed out after 300s"}}
 {"v":3,"ts":2000000000000,"sid":"demo-session","task":1,"pid":4242,"t":"settle","taskMs":305000,"aborted":true,"abortedReason":"user_interrupt","turns":8,"tools":3,"tokens":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}
 {"v":3,"ts":2000000000001,"sid":"demo-session","task":1,"pid":4242,"item":2,"t":"evidence_failed","reason":"completion not persisted: EACCES: log file is read-only"}
-{"v":2,"ts":1999999999990,"sid":"demo-session","task":1,"pid":4242,"item":3,"t":"evidence","textChars":14,"text":"tests pass: 12"}
+{"v":2,"ts":1999999999990,"sid":"demo-session","task":1,"item":3,"t":"evidence","textChars":14,"text":"tests pass: 12"}
 {"v":3,"ts":1999999999995,"sid":"demo-session","task":1,"pid":4242,"item":1,"t":"checkpoint","op":"create","itemId":1,"signal":{"kind":"tool","value":"edit"},"fallback":3}
 {"v":3,"ts":1999999999996,"sid":"demo-session","task":1,"pid":4242,"item":1,"t":"checkpoint","op":"fire","itemId":1,"trigger":"fallback","rounds":3}
 {"v":3,"ts":1999999999997,"sid":"demo-session","task":1,"pid":4242,"t":"checkpoint","op":"deactivate","itemId":1}

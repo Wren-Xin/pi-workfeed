@@ -50,7 +50,9 @@ sink.writeComplete(snapshot(["completed", "in_progress"]), {
 });
 let lines = readFileSync(logPath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
 check("one append produced exactly two rows", lines.length, 2);
-check("row 1 is the todo row (v1)", lines[0].v, 1);
+// The producer's write version since the 0.3 line is wire v3: the todo row is an
+// ordinary row and carries the v3 envelope (pid); the evidence row beside it stays v2.
+check("row 1 is the todo row (v3)", lines[0].v, 3);
 check("row 1 type", lines[0].t, "todo");
 check("row 2 is evidence (v2)", lines[1].v, 2);
 check("row 2 type", lines[1].t, "evidence");

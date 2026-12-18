@@ -110,6 +110,10 @@ function envelopeError(e: Record<string, unknown>): string | null {
 	if (!Number.isInteger(e.task) || (e.task as number) < 0) return "task is not a non-negative integer";
 	if (typeof e.t !== "string" || e.t.length === 0) return "t is not a non-empty string";
 	if (e.item !== undefined && (!Number.isInteger(e.item) || (e.item as number) < 1)) return "item is present but not an integer ≥ 1";
+	// wire v3 contract: a v3 line MUST carry its writer's pid. Frozen v1/v2 lines do
+	// not carry one and are accepted exactly as they always were — the rule is per
+	// version, not per file (a mixed log has both shapes side by side).
+	if (e.v === 3 && (!Number.isInteger(e.pid) || (e.pid as number) < 1)) return "v3 lines must carry a valid pid (integer ≥ 1)";
 	return null;
 }
 

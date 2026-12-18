@@ -113,18 +113,20 @@ const restrict = () => {
 	}
 };
 
-/** The four join keys plus the v3 process id, identical to the producer's original inlined envelope. */
+/**
+ * The join keys, identical to the producer's original inlined envelope, plus ONE
+ * conditional field: `pid` rides only on v=3 lines. The v1/v2 wire contracts are
+ * frozen — a producer must not grow new envelope fields onto lines it labels v1
+ * or v2, so a mixed log stays exactly what its labels promise.
+ */
 function envelope(event: Record<string, unknown>, v: number, ts: number): string {
 	if (!state.ctx) throw new Error("workfeed sink is not bound to a log");
-	// wire v3: every line carries the writing process's pid, so overlapping writes
-	// (a restart lets two processes append to one file) stay attributable. The
-	// session event already carried pid; since v3 the envelope carries it on ALL lines.
 	return JSON.stringify({
 		v,
 		ts,
 		sid: state.ctx.sid,
 		task: state.ctx.task,
-		pid: state.ctx.pid ?? process.pid,
+		...(v === 3 ? { pid: state.ctx.pid ?? process.pid } : {}),
 		...(state.ctx.item ? { item: state.ctx.item } : {}),
 		...event,
 	});
@@ -188,7 +190,8 @@ export function writeTodo(snapshot: unknown): number | undefined {
 	const line = JSON.stringify(items);
 	if (line === state.lastTodoLine) return activeItem;
 	state.lastTodoLine = line;
-	write({ t: "todo", rev: (snapshot as { rev?: number } | undefined)?.rev, items });
+	// the producer's write version (wire v3): ordinary rows carry the pid envelope
+	write({ t: "todo", rev: (snapshot as { rev?: number } | undefined)?.rev, items }, 3);
 	return activeItem;
 }
 
@@ -204,7 +207,7 @@ export function writeComplete(snapshot: unknown, evidence?: EvidenceFields): voi
 	const { items, activeItem } = todoItems(snapshot);
 	const ts = Date.now();
 	const rev = (snapshot as { rev?: number } | undefined)?.rev;
-	const todoRow = envelope({ t: "todo", rev, items }, 1, ts);
+	const todoRow = envelope({ t: "todo", rev, items }, 3, ts);
 	const lines = [todoRow];
 	if (evidence) {
 		lines.push(

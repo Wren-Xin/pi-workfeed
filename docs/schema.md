@@ -78,7 +78,7 @@ ${PI_WORKFEED_DIR:-~/.pi/agent/logs}/<YYYY-MM-DD>/
 | `sid` | string | yes | non-empty session id, constant within a file |
 | `task` | integer | yes | ≥ `0`; `0` only before the first user prompt; **non-decreasing**, incremented once per user prompt |
 | `item` | integer | no | ≥ `1`; id of the work item that was `in_progress`; absent when none |
-| `pid` | integer | yes | process id of the writing process — new in v3; lets overlapping writes (restart, re-run) be attributed to their process. v1/v2 lines carry it only on `session` |
+| `pid` | integer | v3 | process id of the writing process — required on **v3 lines only** (conditional: `if v=3 then pid`); frozen v1/v2 lines never grow it and are read exactly as their own schemas describe. Lets overlapping writes (restart, re-run) be attributed to their process |
 | `t` | string | yes | one of the event types in §4 |
 
 `task` and `item` are the **join keys**. Their guarantees:
@@ -484,8 +484,10 @@ failure mode, not a hypothetical:
     not fold an evidence line into the `t:"todo"` row beside it — the two are separate
     events sharing one append and one `ts`.
 14. Attribute overlapping writes with `pid` (v3): a restart lets two processes append to
-    one file; since v3 every line names its writer. Two lines in the same window with
-    different `pid` are overlap, not corruption.
+    one file; since v3 every **v3 line** names its writer — and a v3 line without a valid
+    pid (`integer ≥ 1`) is an envelope violation: reject it and report the reason. Frozen
+    v1/v2 lines carry no envelope pid and are accepted as-is; the rule is per line
+    version, not per file.
 15. Treat evidence as a **self-reported lead**, not verification: a completed todo with no
     paired evidence line is *not collected*, a neutral state — not a failure, an incomplete
     task, or a protocol violation. Coverage counts only the evidence lines actually present;
@@ -561,11 +563,12 @@ them the way v1 was frozen (snapshot `test/fixtures/schema-freeze-v3.json`). The
 original types (v1) and `evidence` (v2) remain readable; a single log legitimately mixes
 v1, v2 and v3 lines. Machine contract: `schemas/workfeed-event-v3.schema.json`.
 
-1. **Envelope `pid` (every line).** Since v3 every line names the process that wrote it.
-   A restart lets an old process and a new one append to the same file side by side; with
-   `pid` a consumer can attribute overlapping writes instead of guessing. The `session`
-   event already carried `pid` in v1 — from v3 the envelope carries it on ALL lines,
-   including `evidence`.
+1. **Envelope `pid` on v3 lines.** Since v3 every v3 line names the process that wrote
+   it; the rule is **per line version, not per file**: a v3 line MUST carry a valid pid,
+   while frozen v1/v2 lines never grow one and stay byte-shaped as their own schemas
+   describe. A restart lets an old process and a new one append to the same file side by
+   side; with `pid` a consumer can attribute the v3 lines' overlapping writes instead of
+   guessing. The `session` event carried `pid` since v1 — that field is unchanged.
 
 2. **`turn.end` gains `provider` and `error`.** `provider` joins with `turn.start`'s
    `model` so a mid-task model/provider switch is attributable per turn without replay

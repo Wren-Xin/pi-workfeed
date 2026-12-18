@@ -6,7 +6,6 @@
 	],
 	"envelope": {
 		"required": [
-			"pid",
 			"sid",
 			"t",
 			"task",
@@ -23,6 +22,14 @@
 			"v"
 		]
 	},
+	"pidRule": [
+		{
+			"ifVersion": 3,
+			"thenRequired": [
+				"pid"
+			]
+		}
+	],
 	"events": [
 		{
 			"t": "agent_start",

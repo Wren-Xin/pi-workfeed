@@ -2,19 +2,25 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://github.com/WrenXin/pi-workfeed/schemas/workfeed-event-v3.schema.json",
   "title": "pi-workfeed event line (schemaVersion 3 — attribution & diagnostics)",
-  "description": "Wire v3 is the producer's write version from 0.3.0: every line carries the envelope `pid`, `turn.end` gains `provider` and an `error` diagnostic object, `settle` gains `abortedReason`, and a new event type `evidence_failed` records a completion that could not be persisted. The 11 original event types (v1) and the `evidence` event (v2) REMAIN frozen and readable: workfeed-event-v1.schema.json and workfeed-event-v2.schema.json stay untouched, and a single log legitimately mixes v1, v2 and v3 lines; consumers must read all three. The `evidence` branch below is carried for mixed-log validation only — its normative companion is workfeed-event-v2.schema.json. Consumers must tolerate unknown properties and treat absent properties as 'not recorded'. Field names and required flags here are checked against the prose tables in docs/schema.md by test/schema-docs.test.mjs.",
+  "description": "Wire v3 is the producer's write version from 0.3.0: v3 lines carry the envelope `pid`, `turn.end` gains `provider` and an `error` diagnostic object, `settle` gains `abortedReason` (reserved, see §14), and a new event type `evidence_failed` records a completion that could not be persisted. The pid rule is PER LINE VERSION, not per file: a v3 line MUST carry a valid pid; frozen v1/v2 lines (including `evidence`) never grow one and are accepted exactly as their own schemas describe. The 11 original event types (v1) and the `evidence` event (v2) REMAIN frozen and readable: workfeed-event-v1.schema.json and workfeed-event-v2.schema.json stay untouched, and a single log legitimately mixes v1, v2 and v3 lines; consumers must read all three. The `evidence` branch below is carried for mixed-log validation only — its normative companion is workfeed-event-v2.schema.json. Consumers must tolerate unknown properties and treat absent properties as 'not recorded'. Field names and required flags here are checked against the prose tables in docs/schema.md by test/schema-docs.test.mjs.",
   "type": "object",
-  "required": ["v", "ts", "sid", "task", "t", "pid"],
+  "required": ["v", "ts", "sid", "task", "t"],
   "properties": {
     "v": { "type": "integer", "enum": [2, 3], "description": "wire schema version — 3 for ordinary and evidence_failed lines, 2 for evidence lines (mixed-log validation)" },
     "ts": { "type": "integer", "minimum": 0, "description": "epoch milliseconds; non-decreasing within a file" },
     "sid": { "type": "string", "minLength": 1, "description": "session id, constant within a file" },
     "task": { "type": "integer", "minimum": 0, "description": "1-based user-instruction index; 0 before the first prompt; non-decreasing" },
     "item": { "type": "integer", "minimum": 1, "description": "work item id that was in_progress (source-neutral: todo list, planner or external list); absent when none" },
-    "pid": { "type": "integer", "minimum": 1, "description": "process id that wrote the line — lets a consumer attribute overlapping writes to their process (restart/re-run overlaps share one file)" },
+    "pid": { "type": "integer", "minimum": 1, "description": "process id that wrote the line — required on v3 lines (conditional, see allOf); never written onto frozen v1/v2 lines" },
     "t": { "type": "string", "description": "event type" }
   },
   "additionalProperties": true,
+  "allOf": [
+    {
+      "if": { "properties": { "v": { "const": 3 } }, "required": ["v"] },
+      "then": { "required": ["pid"] }
+    }
+  ],
   "oneOf": [
     {
       "properties": {
