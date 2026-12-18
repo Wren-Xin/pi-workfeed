@@ -4,15 +4,16 @@
 [![npm version](https://img.shields.io/npm/v/pi-workfeed.svg)](https://www.npmjs.com/package/pi-workfeed)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/Wren-Xin/pi-workfeed/blob/main/LICENSE)
 
-An evidence layer for the [pi](https://pi.dev) coding agent. pi-workfeed records what the agent did in a session and pins every tool call, token count and todo timing to the task and work item it belongs to, in a form the model can read and reason about, so answers to "where did this task's time go" or "why was this run slow" come from recorded evidence instead of impressions.
+An evidence and feedback layer for the [pi](https://pi.dev) coding agent. pi-workfeed attributes tool calls, token use and todo timing to tasks and work items in an append-only JSONL journal, then derives a model-readable digest and anomaly summary. Checkpoints remind the agent when todo progress goes stale. Cross-session experience is deposited and verified through user-driven reviews; skill changes remain suggestions.
 
-中文简介：pi-workfeed 是 pi 编码 agent 的工作流证据层。它把任务、工具调用、token 和待办耗时按所属的任务和工作项归因，写进本地 JSONL（追加式证据流），并派生一份模型自己可读的摘要（digest），用来回答「这次任务的时间花在哪、哪次调用慢」，让结论落在记下的证据上，不靠印象。每次会话在日志目录下产出两个文件：JSONL 和 digest。默认会记录提示词与工具输出，设 `PI_WORKFEED_CONTENT=0` 可只留元数据。安装与用法见文末[中文速用](#中文速用)。
+中文简介：pi-workfeed 是 pi 编码 agent 的工作流证据与反馈层。它把任务、工具调用、token 和待办耗时归因到本地追加式 JSONL，派生模型可读的 digest 与异常摘要，并在声明信号出现或回合阈值到达而待办仍未更新时注入检查点提醒。跨会话经验只在用户主导的复盘中沉淀和验证，技能变更只作为建议，不自动落地。安装与用法见文末[中文速用](#中文速用)。
 
-The package has three pieces:
+The package has four pieces:
 
 1. A todo tool, `workfeed_todo`, with per-item timing. `action=complete` finishes an item and can carry an optional **evidence package** (free text plus example `commit` / `exitCode` fields), written in the same append as the completion and locked thereafter. Completed items are terminal. The prefixed name avoids a load-time name conflict, so it can coexist with other todo extensions.
-2. An event journal: tasks, turns, tool calls, tokens and todo changes in one JSONL stream. Completion evidence is a wire-`v2` line alongside the original v1 events; readers accept both.
-3. A digest, a small summary derived from that stream, so the model reads 200 lines, not 20 000. Its `## completion evidence` section reports coverage and checkable leads only — an item without evidence is *not collected*, never a failure, and the digest never invents a confidence score.
+2. An event journal: tasks, turns, tool calls, tokens and todo changes in one JSONL stream. Readers accept wire v1, v2 and v3 lines side by side (v3 adds the writer pid, turn diagnostics and checkpoint rows — see the protocol's §14); old logs stay readable.
+3. A digest, a small summary derived from that stream, so the model reads 200 lines, not 20 000. Its `## completion evidence` section reports coverage and checkable leads only — an item without evidence is *not collected*, never a failure, and the digest never invents a confidence score. Its `## anomalies` section is the one-glance feedback surface: error turns, task overlap, multiple writers, retry storms and checkpoint trigger/response accounting.
+4. Cross-session experience, outside the repository: the `workfeed-experience` skill ships the rules and a template; the real experience file lives in the user's agent dir, is deposited only in user-driven reviews, and skill changes stay suggestions.
 
 **Contents:** [How it works](#how-it-works) · [Install](#install) · [Privacy](#privacy) ·
 [What you get](#what-you-get) · [Ask the agent](#ask-the-agent) ·
@@ -57,7 +58,7 @@ Every line carries four join keys: `v`, `sid`, `task`, `item`. Here is the same 
 
 Todo state is stored twice on purpose: in tool result `details` (correct after `/fork` and `/tree`) and in a `pi.appendEntry` custom entry (survives compaction, which drops old messages). Losing the list on `/compact` is the bug this design avoids.
 
-The field tables, per-`phase` required keys, envelope rules and the consumer checklist live in the package's docs bundle; [`docs/README.md`](https://github.com/Wren-Xin/pi-workfeed/blob/main/docs/README.md) is the index and the protocol is its first entry. The machine-checkable twin is [`schemas/workfeed-event-v1.schema.json`](https://github.com/Wren-Xin/pi-workfeed/blob/main/schemas/workfeed-event-v1.schema.json), and `test/schema-docs.test.mjs` parses the two lines above and fails if they use a field the schema does not declare.
+The field tables, per-`phase` required keys, envelope rules and the consumer checklist live in the package's docs bundle; [`docs/README.md`](https://github.com/Wren-Xin/pi-workfeed/blob/main/docs/README.md) is the index and the protocol is its first entry. The machine-checkable twin for the current wire version is [`schemas/workfeed-event-v3.schema.json`](https://github.com/Wren-Xin/pi-workfeed/blob/main/schemas/workfeed-event-v3.schema.json); the frozen v1 and v2 companions ([`v1`](https://github.com/Wren-Xin/pi-workfeed/blob/main/schemas/workfeed-event-v1.schema.json), [`v2`](https://github.com/Wren-Xin/pi-workfeed/blob/main/schemas/workfeed-event-v2.schema.json)) stay untouched for old logs, and `test/schema-docs.test.mjs` parses the two lines above and fails if they use a field the schema does not declare.
 
 ## Install
 
@@ -89,13 +90,13 @@ pi install ./pi-workfeed -l     # project-local: .pi/settings.json, loads after 
 /reload
 ```
 
-A new session picks the package up at startup; an already-open session needs `/reload`. Two extensions (`todo`, `journal`) and one skill (`workfeed-analysis`) load together.
+A new session picks the package up at startup; an already-open session needs `/reload`. Two extensions (`todo`, `journal`) and two skills (`workfeed-analysis`, `workfeed-experience`) load together.
 
 ### 3. Verify that all three arrived
 
 | Check | What it proves |
 |---|---|
-| `pi config` (Tab switches personal / project scope) | the package is listed; two extensions and the skill are present and enabled |
+| `pi config` (Tab switches personal / project scope) | the package is listed; two extensions and both skills are present and enabled |
 | `/wf-todos` in a session | the todo extension loaded; it prints the current list (empty at first) |
 | `/workfeed` | the journal loaded and is already writing; it prints the session id and both file paths |
 | the first prompt after `/reload` | one line appears naming the log file: the journal announcing itself once, not a second install |
@@ -273,10 +274,12 @@ OpenTelemetry's GenAI semantic conventions describe model and tool activity as s
 | `PI_WORKFEED_ARGS` | `redacted` (`shape` when `PI_WORKFEED_CONTENT=0`) | tool arguments: `full` \| `redacted` \| `shape` \| `off` |
 | `PI_WORKFEED_OFF` | — | `1` disables the journal |
 | `PI_WORKFEED_TODO_OFF` | — | `1` disables the todo extension |
+| `PI_WORKFEED_CHECKPOINT_ROUNDS` | `3` | default fallback rounds for a checkpoint created without one (1–20) |
+| `PI_WORKFEED_CHECKPOINT_OFF` | — | `1` keeps checkpoints mandatory and their lifecycle rows, but never injects reminders |
 
 ### Versioning
 
-Wire, package and source versions are independent on purpose, and only the wire one is a contract. It is frozen at `v: 1` for this release: no new fields, no new event types, enforced by a snapshot test instead of a note in a document. Bump criteria, the release checklist and the rules that keep the three numbers apart are one click in: [`docs/README.md`](https://github.com/Wren-Xin/pi-workfeed/blob/main/docs/README.md) (second entry). The protocol itself and its machine-readable schema are linked from [How it works](#how-it-works).
+Wire, package and source versions are independent on purpose, and only the wire one is a contract. The current producer writes `v: 3` (writer pid on v3 lines, turn diagnostics, checkpoint lifecycle rows); v1 and v2 stay frozen and readable, each under its own snapshot test instead of a note in a document. Bump criteria, the release checklist and the rules that keep the three numbers apart are one click in: [`docs/README.md`](https://github.com/Wren-Xin/pi-workfeed/blob/main/docs/README.md) (second entry). The protocol itself and its machine-readable schemas are linked from [How it works](#how-it-works).
 
 ## Limitations
 
