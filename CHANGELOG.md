@@ -1,5 +1,40 @@
 # Changelog
 
+## Unreleased (0.3 line — implemented, version not yet published)
+
+Added:
+
+- **Wire v3** (deliberate bump; v1/v2 stay frozen and readable — `docs/schema.md` §14):
+  every line carries the envelope `pid` (overlapping restart writes stay attributable);
+  `turn.end` gains `provider` and an `error` diagnostic `{class, message≤200}` (scrubbed;
+  `code`/`retryable`/`attempt` are documented reserved slots the producer does not write
+  yet); `settle` gains `abortedReason`; new events `t:"evidence_failed"` (a completion
+  that failed to persist — the todo row was not written, the item stays open) and
+  `t:"checkpoint"` (lifecycle: create/modify/deactivate/fire). Machine contract:
+  `schemas/workfeed-event-v3.schema.json`, frozen snapshot
+  `test/fixtures/schema-freeze-v3.json`.
+- **Mandatory checkpoints.** Every todo item carries one (omitted ⇒ default
+  fallback-only, `PI_WORKFEED_CHECKPOINT_ROUNDS`, default 3). A checkpoint fires a
+  context-only reminder when the item's todo state goes N turns without an update, or a
+  declared signal (tool name / command substring / output regex) was seen without an
+  update; after firing it re-arms. `PI_WORKFEED_CHECKPOINT_OFF=1` keeps the lifecycle
+  rows but never injects. Invalid declarations degrade honestly (bad regex or
+  `PI_WORKFEED_CONTENT=0` ⇒ fallback-only, reported in the tool result).
+- **`## anomalies` digest section** (wire v3 sources): error turns with wall time, task
+  overlap, model switches, multiple writer pids, unfinished tool calls, retry storms
+  (≥3 consecutive same-name failures), checkpoint fire→respond accounting, failed
+  completions. A clean session prints exactly `- none recorded`.
+- **`workfeed-experience` skill** + `experience.template.md`: cross-session experience
+  accumulation — the repo ships only the template and the criteria; the real file lives
+  on the user side, is written only in user-driven reviews, is read selectively by
+  boundary tags, and carries a verification status (`待验证 / 已验证(改善) / 无实效 /
+  有害`). Skill creation/update is a review suggestion, never an action.
+- **`workfeed-analysis` skill** updated: how to read `## anomalies`, the checkpoint
+  metrics (what each number can and cannot say), and the v3 fields.
+
+Test suites: `test/checkpoint.test.mjs` (mechanism), `test/anomalies.test.mjs`
+(section). Golden digest regenerated. Version stays 0.2.3 until the release is cut.
+
 ## [0.2.3] - 2026-12-17
 
 Fixed:

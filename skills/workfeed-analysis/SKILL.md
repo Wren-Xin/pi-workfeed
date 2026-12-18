@@ -152,6 +152,38 @@ code), and a per-item table — no score, never "verified":
 - No package = not collected (neutral). Never use it alone for a misrepresentation finding.
 - Content off → only `textChars`; commit / exit stay — checkability is the point.
 - For 01, report "how many completed items left a checkable trace", not a confidence score.
+- Wire v3 splits one case out of the neutral pool: `## anomalies` reports **completions
+  that failed to persist** (`evidence_failed`) — those are attempted-but-lost, a real
+  failure of the recording, distinct from "never submitted". Name the difference when
+  both appear.
+
+## `## anomalies` — the one-glance section (wire v3)
+
+Read it after `data quality`: it answers "did anything go wrong" in one screen. Every
+line is a count from the truth layer — quote it with its source event type:
+
+| Line | Read it as |
+|---|---|
+| `error turns: E/T (P% of turns) · X wall time` | Failed model turns with their cost. v3 `turn.end.error` carries the diagnostic (class + scrubbed message) — drill into the JSONL for it instead of guessing from durations. |
+| `task overlap: task a ↔ task b X` | Two processes wrote one file; `sum(taskMs)` double-counts the overlap. v3 envelope `pid` attributes each line to its writer. |
+| `model switches: m1 → m2` | v3 `turn.end.provider` + `turn.start.model` make the switch per-turn attributable. |
+| `multiple writers: pids 1, 2` | Same overlap signal, stated from the pid set. |
+| `unfinished tool calls: N` | Starts without ends; their time is missing from every total. |
+| `retry storms: bash ×4` | ≥3 consecutive same-name failures — the fix is usually the command, not the model. |
+| `checkpoints: C created, M modified, D deactivated; fired F (signal S, fallback B), responded R, ignored I` | Checkpoint effectiveness. `responded` = a todo row landed between the fire and the next one; `ignored` = no todo row followed. High `fallback` share + high `ignored` ⇒ the todo discipline is drifting; high `modify` count ⇒ signals were declared badly (unstable checkpoints). |
+| `completions failed to persist: N` | Recording failures (`evidence_failed`), not unsubmitted evidence — never fold them into the neutral count. |
+
+A clean session prints exactly `- none recorded` — the section is never silently absent.
+
+### Checkpoint metrics — what each number can and cannot say
+
+- `fired` counts reminder injections; `responded`/`ignored` are derived from todo rows
+  between fires — they measure **list discipline**, not task quality.
+- A low fire count with clean per-item shares is the healthy state; many fires with
+  responses mean the mechanism is working around a drifting model, which itself is worth
+  reporting.
+- `modified` counts checkpoint redeclarations: high values mean the declared signals do
+  not match the work's real steps — advice goes to the signal design, not to the model.
 
 ## Procedure
 
@@ -169,7 +201,10 @@ code), and a per-item table — no score, never "verified":
    grep '"t":"tool"'  workfeed-*.jsonl | grep '"name":"bash"' | grep '"durMs"'
    grep '"t":"todo"'  workfeed-*.jsonl | tail -3
    grep '"t":"prompt"' workfeed-*.jsonl        # split the two input classes by task/settle
-   grep '"t":"evidence"' workfeed-*.jsonl
+    grep '"t":"evidence"' workfeed-*.jsonl
+    grep '"t":"checkpoint"' workfeed-*.jsonl   # lifecycle rows: create/modify/deactivate/fire
+    grep '"t":"evidence_failed"' workfeed-*.jsonl
+    grep '"pid":' workfeed-*.jsonl | grep -o '"pid":[0-9]*' | sort -u   # writer attribution (wire v3)
    ```
 
    To attribute work, filter by `task` (user instruction) or `item` (work item id — opaque,
