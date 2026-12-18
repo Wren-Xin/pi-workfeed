@@ -124,6 +124,20 @@ export interface DigestInput {
 	};
 	/** cost is unknown when the log carries tokens but no endpoint ever reported one */
 	costNote?: string;
+	/** wire v3: writer process ids when more than one process wrote this file */
+	pids?: number[];
+	/** wire v3 checkpoint lifecycle counts; absent when no checkpoint row exists */
+	checkpoints?: {
+		create: number;
+		modify: number;
+		deactivate: number;
+		fire: number;
+		fires: Array<{ trigger?: string; itemId?: number; ts: number; task?: number }>;
+		/** timestamps of every todo row, for fire→update response accounting */
+		todoRowTs: number[];
+	};
+	/** wire v3 completions that failed to persist; absent when none */
+	evidenceFailed?: { count: number; lastReason?: string };
 	/** how much of the raw stream the tables above actually cover */
 	quality?: {
 		/** calls that emitted a start line */
@@ -214,6 +228,24 @@ export function toolRollup(tools: ToolRecord[], n = 8): Array<{ name: string; co
 		map.set(t.name, e);
 	}
 	return [...map.values()].sort((a, b) => b.total - a.total).slice(0, n);
+}
+
+/** Retry storm: consecutive same-name failed calls, ordered by ts. A run of ≥3 is a storm. */
+export function retryStorms(tools: ToolRecord[]): Array<{ name: string; run: number }> {
+	const ordered = tools.slice().sort((a, b) => a.ts - b.ts);
+	const storms: Array<{ name: string; run: number }> = [];
+	let run = 0;
+	let name: string | undefined;
+	for (const t of ordered) {
+		if (t.isError && t.name === name) run += 1;
+		else {
+			if (name && run >= 3) storms.push({ name, run });
+			name = t.isError ? t.name : undefined;
+			run = t.isError ? 1 : 0;
+		}
+	}
+	if (name && run >= 3) storms.push({ name, run });
+	return storms;
 }
 
 export function buildDigest(input: DigestInput): string {
@@ -308,6 +340,64 @@ export function buildDigest(input: DigestInput): string {
 				lines.push(`- unknown event types: ${[...new Set(integ.unknown.map((u) => u.t))].join(", ")} (ignored; the format is forward compatible)`);
 			}
 		}
+		lines.push("");
+	}
+
+	// ---- anomalies: the one-glance section. Data quality explains the reading; this
+	// section answers "did anything go wrong". Everything here is derived from the
+	// truth layer; a clean session prints one line so the reader never has to guess
+	// whether the section was forgotten.
+	{
+		const anomalyLines: string[] = [];
+		const totalTurns = tasks.reduce((a, t) => a + t.turns, 0);
+		const errTurns = tasks.reduce((a, t) => a + (t.errorTurns ?? 0), 0);
+		const errMs = tasks.reduce((a, t) => a + (t.errorMs ?? 0), 0);
+		if (errTurns > 0) anomalyLines.push(`- error turns: ${errTurns}/${totalTurns} (${pct(errTurns, totalTurns)} of turns) · ${fmtDur(errMs)} wall time`);
+		const overlaps = input.timeline?.overlaps ?? [];
+		if (overlaps.length > 0) {
+			const pairs = overlaps.map((o) => `task ${o.a} ↔ task ${o.b} ${fmtDur(o.ms)}`).join("; ");
+			anomalyLines.push(`- task overlap: ${pairs} (two processes wrote one file — see pid attribution)`);
+		}
+		if (input.modelsSeen && input.modelsSeen.length > 1) {
+			anomalyLines.push(`- model switches: ${input.modelsSeen.join(" → ")}`);
+		}
+		if (input.pids && input.pids.length > 1) {
+			anomalyLines.push(`- multiple writers: pids ${input.pids.join(", ")} appended to this file (restart or re-run overlap)`);
+		}
+		if (input.quality && input.quality.unfinished > 0) {
+			anomalyLines.push(`- unfinished tool calls: ${input.quality.unfinished} start line${input.quality.unfinished === 1 ? "" : "s"} without an end`);
+		}
+		const storms = retryStorms(tools);
+		if (storms.length > 0) {
+			anomalyLines.push(`- retry storms: ${storms.map((s) => `${s.name} ×${s.run}`).join("; ")}`);
+		}
+		if (input.checkpoints) {
+			const c = input.checkpoints;
+			const fires = c.fires.slice().sort((a, b) => a.ts - b.ts);
+			const byTrigger = (t: string) => fires.filter((f) => f.trigger === t).length;
+			const sig = byTrigger("signal");
+			const fb = byTrigger("fallback");
+			// Response accounting: a fire "responded" when at least one todo row landed
+			// after it and before the next fire (or the end of the log). Fires and todo
+			// rows are both truth-layer facts; nothing here is judged, only counted.
+			let responded = 0;
+			for (let i = 0; i < fires.length; i += 1) {
+				const nextFireTs = fires[i + 1]?.ts ?? Number.MAX_SAFE_INTEGER;
+				if (c.todoRowTs.some((ts) => ts > fires[i].ts && ts < nextFireTs)) responded += 1;
+			}
+			const ignored = c.fire - responded;
+			anomalyLines.push(
+				`- checkpoints: ${c.create} created, ${c.modify} modified, ${c.deactivate} deactivated; fired ${c.fire}${sig + fb > 0 ? ` (signal ${sig}, fallback ${fb})` : ""}, responded ${responded}, ignored ${ignored}`,
+			);
+		}
+		if (input.evidenceFailed) {
+			const ef = input.evidenceFailed;
+			anomalyLines.push(`- completions failed to persist: ${ef.count}${ef.lastReason ? ` — last: ${clip(ef.lastReason, 120)}` : ""}`);
+		}
+		lines.push("## anomalies");
+		lines.push("");
+		if (anomalyLines.length === 0) lines.push("- none recorded");
+		else lines.push(...anomalyLines);
 		lines.push("");
 	}
 

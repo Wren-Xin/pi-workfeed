@@ -229,8 +229,18 @@ export function aggregate(
 		lastError: undefined as string | undefined,
 		lastSkip: undefined as string | undefined,
 	};
+	// wire v3 anomaly sources: distinct writer pids, checkpoint lifecycle rows, and
+	// completions that failed to persist. Checkpoint response accounting reads only
+	// these rows (see digest.ts §anomalies).
+	const pids = new Set<number>();
+	const checkpointFires: Array<{ trigger?: string; itemId?: number; ts: number; task?: number }> = [];
+	const checkpointCounts = { create: 0, modify: 0, deactivate: 0, fire: 0 };
+	const todoRowTs: number[] = [];
+	let evidenceFailed = 0;
+	let lastEvidenceFailedReason: string | undefined;
 
 	for (const e of events) {
+		if (typeof e.pid === "number") pids.add(e.pid);
 		switch (e.t) {
 			case "session":
 				if (typeof e.model === "string") model = e.model;
@@ -293,6 +303,7 @@ export function aggregate(
 				break;
 			}
 			case "todo": {
+				if (typeof e.ts === "number") todoRowTs.push(e.ts);
 				const items = e.items as Array<Record<string, unknown>> | undefined;
 				if (!Array.isArray(items)) break;
 				const seen = new Set<number>();
@@ -325,6 +336,25 @@ export function aggregate(
 					ts: e.ts ?? 0,
 					task: typeof e.task === "number" ? e.task : undefined,
 				});
+				break;
+			}
+			case "checkpoint": {
+				const op = String((e as { op?: string }).op ?? "");
+				if (op in checkpointCounts) checkpointCounts[op as keyof typeof checkpointCounts] += 1;
+				if (op === "fire") {
+					checkpointFires.push({
+						trigger: (e as { trigger?: string }).trigger,
+						itemId: typeof e.item === "number" ? e.item : typeof (e as { itemId?: number }).itemId === "number" ? (e as { itemId?: number }).itemId : undefined,
+						ts: e.ts ?? 0,
+						task: typeof e.task === "number" ? e.task : undefined,
+					});
+				}
+				break;
+			}
+			case "evidence_failed": {
+				evidenceFailed += 1;
+				const reason = (e as { reason?: string }).reason;
+				if (typeof reason === "string" && reason) lastEvidenceFailedReason = reason;
 				break;
 			}
 			case "compact":
@@ -398,6 +428,12 @@ export function aggregate(
 		tasks,
 		tools,
 		todos: [...itemsById.values()],
+		// wire v3 anomaly sources (absent when empty, so "no line" = "nothing happened")
+		...(pids.size > 1 ? { pids: [...pids].sort((a, b) => a - b) } : {}),
+		...(checkpointCounts.fire > 0 || checkpointCounts.create > 0
+			? { checkpoints: { ...checkpointCounts, fires: checkpointFires, todoRowTs } }
+			: {}),
+		...(evidenceFailed > 0 ? { evidenceFailed: { count: evidenceFailed, lastReason: lastEvidenceFailedReason } } : {}),
 		...(evidenceRecords.length > 0
 			? {
 					evidence: {

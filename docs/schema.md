@@ -439,7 +439,11 @@ The digest is a projection of the log: `parse → aggregate → buildDigest`
   attribution ratio or a damaged file is a fact about the data, not something to hide.
 - **Section sources.** `settle` → task table; `tool` `phase:"end"` → tool rollup and
   slowest/last-failure lists; the last `todo` → item table; `session` / `prompt` → model,
-  provider, cwd. Counters inside `shutdown` lines are **not** digest sources.
+  provider, cwd. Counters inside `shutdown` lines are **not** digest sources. `## anomalies`
+  (0.3 line) derives from the same truth layer: `turn.end` outcome, settle intervals,
+  distinct envelope pids, consecutive same-name failed calls (retry storms, ≥3), and
+  `checkpoint` rows (fire→update response accounting counts todo rows between fires).
+  A clean session prints exactly one line (`- none recorded`).
 - The digest is Markdown for a model to read, not a data format. Consumers wanting numbers
   MUST read the JSONL; the digest may be stale by one task.
 

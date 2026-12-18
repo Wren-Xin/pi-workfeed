@@ -18,6 +18,10 @@
 - task coverage: 2/2 prompts have a settle
 - log integrity: 16 lines, 0 dropped, 0 of unknown type
 
+## anomalies
+
+- unfinished tool calls: 1 start line without an end
+
 ## tasks (2, task time sum 18s; first prompt → last settle 1m49s)
 
 | # | time | model | turns | turn time | tools | tokens | status |
