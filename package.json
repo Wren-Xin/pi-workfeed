@@ -1,6 +1,6 @@
 {
   "name": "pi-workfeed",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "description": "Evidence and feedback for pi coding-agent sessions: attributed JSONL journals, model-readable digests, anomaly summaries, todo checkpoints, and user-reviewed cross-session experience",
   "keywords": [
     "pi-package",

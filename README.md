@@ -313,7 +313,8 @@ Path handling is portable (`os.homedir()` + `path.join`, no separators assumed);
 
 ## Roadmap
 
-- v0.2.3 (this) — bug fix: bash exit codes and truncation now reach the log (they live in `result.structuredContent`, not `details`); docs clarify `session.task` semantics after a restart; the bundled skill gains a feedback rule
+- v0.3.0 (this) — wire v3 (writer pid on v3 lines, turn error diagnostics, `settle.abortedReason` slot, `evidence_failed`), mandatory todo checkpoints with signal/fallback reminders, `## anomalies` in the digest, and the `workfeed-experience` skill (repo ships the template and the rules only)
+- v0.2.3 — bug fix: bash exit codes and truncation now reach the log (they live in `result.structuredContent`, not `details`); docs clarify `session.task` semantics after a restart; the bundled skill gains a feedback rule
 - v0.2.2 — digest reading fixes: per-task model and turn time, error turns counted, cache hits split out of fresh input, restart overlap flagged, staleness stated in the header, todo elapsed scoped
 - v0.2.1 — bug fix: `workfeed_todo action=complete` works in real pi runs (the shared sink is now a process-wide singleton) and tool failures reported via `details.error` are counted as failures
 - v0.2.0 — completion evidence (wire v2), evidence-aware todo, terminal completion state, and the four-criteria analysis framework in the bundled skill

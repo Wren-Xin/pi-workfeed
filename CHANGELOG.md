@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (0.3 line — implemented, version not yet published)
+## [0.3.0] - 2026-12-18
 
 Added:
 
@@ -33,7 +33,10 @@ Added:
   metrics (what each number can and cannot say), and the v3 fields.
 
 Test suites: `test/checkpoint.test.mjs` (mechanism), `test/anomalies.test.mjs`
-(section). Golden digest regenerated. Version stays 0.2.3 until the release is cut.
+(section). Golden digest regenerated. Verified on real pi 1.10.0 (RC smoke: error-turn
+diagnostics, checkpoint reminders reaching the model, OFF mode, restart-path reset, mixed
+v1/v2/v3 log readability) and by a clean install from the tarball (both extensions and
+both skills visible end to end — see docs/verification.md).
 
 ## [0.2.3] - 2026-12-17
 
