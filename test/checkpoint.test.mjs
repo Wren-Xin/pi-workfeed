@@ -132,11 +132,81 @@ cp = rows.filter((r) => r.t === "checkpoint");
 check("modify row on a changed checkpoint", cp.some((r) => r.op === "modify" && r.signal?.value === "bash"), true);
 check("dropped items deactivate", cp.filter((r) => r.op === "deactivate").length, deactivatesBefore + 2);
 
-const done = await run({ action: "complete", id: 1, evidence: { text: "it works" } });
-check("complete succeeds", done.details.evidenceRecorded, true);
-rows = readFileSync(logPath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-cp = rows.filter((r) => r.t === "checkpoint" && r.op === "deactivate" && r.itemId === 1);
-check("complete deactivates the checkpoint", cp.length, 1);
+// ---- completion via paths OTHER than action=complete also retire ----
+// Row-slice discipline from here on: item ids keep counting up across lists, and a
+// session_tree restarts them at 1 — so every assertion below counts only rows written
+// by the action under test (slice from the current log length).
+const slice = () => {
+	const all = readFileSync(logPath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+	const fresh = all.slice(marker);
+	marker = all.length;
+	return fresh;
+};
+let marker = readFileSync(logPath, "utf8").trim().split("\n").length;
+
+// update closes an open item -> exactly one deactivate
+await run({ action: "write", todos: [
+	{ text: "tracked step", status: "in_progress", checkpoint: { signal: { kind: "tool", value: "bash" }, fallback: 2 } },
+	{ text: "side item", status: "pending" },
+] });
+const sideId = (await run({ action: "list" })).details.todos.find((t) => t.text === "side item").id;
+await run({ action: "update", updates: [{ id: sideId, status: "completed" }] });
+{
+	const s = slice();
+	check("update-closed item deactivates", s.filter((r) => r.t === "checkpoint" && r.op === "deactivate" && r.itemId === sideId).length, 1);
+}
+
+// a whole-list write that closes a previously ACTIVE item retires its checkpoint once;
+// dropping an already-completed item writes nothing
+await run({ action: "write", todos: [{ text: "tracked step", status: "completed" }] });
+{
+	const s = slice();
+	check("write-closed item deactivates once", s.filter((r) => r.t === "checkpoint" && r.op === "deactivate").length, 1);
+}
+
+// an item born completed never had an active checkpoint: no create, no deactivate
+await run({ action: "write", todos: [{ text: "born done", status: "completed" }] });
+{
+	const s = slice();
+	check("born-completed: no create row", s.filter((r) => r.t === "checkpoint" && r.op === "create").length, 0);
+	check("born-completed: no deactivate row", s.filter((r) => r.t === "checkpoint" && r.op === "deactivate").length, 0);
+}
+
+// ---- 7. /new (fresh branch) must not leak watch state or signatures ----
+await pi.handlers.get("session_tree")({}, ctx); // reconstruct() over an empty branch
+await pi.handlers.get("tool_call")({ toolName: "edit" }); // stale signal on the old ids
+const fresh = await run({ action: "write", todos: [
+	{ text: "fresh item", status: "in_progress", checkpoint: { signal: { kind: "tool", value: "edit" }, fallback: 3 } },
+] });
+const freshId = fresh.details.todos[0].id;
+{
+	const s = slice();
+	check("fresh session: first write is create, not modify", s.filter((r) => r.t === "checkpoint" && r.op === "create" && r.itemId === freshId).length, 1);
+	check("fresh session: no modify leak", s.filter((r) => r.t === "checkpoint" && r.op === "modify").length, 0);
+}
+// stale rounds are gone: two turns on a fallback=3 checkpoint must NOT fire
+await pi.handlers.get("turn_end")({});
+await pi.handlers.get("turn_end")({});
+check("fresh session: no stale-round fire", slice().filter((r) => r.t === "checkpoint" && r.op === "fire").length, 0);
+
+// ---- 8. deactivate is written only AFTER the completion actually lands ----
+// Unbind the sink: writeComplete throws, the item rolls back, and the log must show
+// NO deactivate row beside an item that is still open.
+sinkMod.setContext({ logPath: "", digestPath: "", sid: "sid-cp", cwd: "D:\\demo", task: 1 });
+const failed = await run({ action: "complete", id: freshId });
+check("unbound sink: completion fails", /completion was not recorded/.test(failed.content[0].text), true);
+check("rollback writes no deactivate", slice().filter((r) => r.t === "checkpoint" && r.op === "deactivate").length, 0);
+const stillOpen = await run({ action: "list" });
+check("item is still open after the rollback", stillOpen.details.todos[0].status, "in_progress");
+// Re-bind: the retry lands, and only then the deactivate row appears — after the todo row.
+sinkMod.setContext({ logPath, digestPath: "", sid: "sid-cp", cwd: "D:\\demo", task: 1, pid: 4242 });
+await run({ action: "complete", id: freshId, evidence: { text: "retry works" } });
+{
+	const s = slice();
+	const todoIdx = s.findIndex((r) => r.t === "todo" && r.items?.some((it) => it.id === freshId && it.status === "completed"));
+	const deactIdx = s.findIndex((r) => r.t === "checkpoint" && r.op === "deactivate" && r.itemId === freshId);
+	check("successful retry deactivates after the todo row", todoIdx >= 0 && deactIdx > todoIdx, true);
+}
 
 // ---- no fire on idle turn when nothing is in progress ----
 const before = readFileSync(logPath, "utf8").trim().split("\n").length;

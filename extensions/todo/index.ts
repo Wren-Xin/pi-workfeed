@@ -320,6 +320,17 @@ export default function (pi: ExtensionAPI) {
 
 	const checkpointSigOf = (item: Todo): string => JSON.stringify(item.checkpoint);
 
+	/**
+	 * Retire an item's checkpoint: one deactivate row + drop the process-local watch.
+	 * Called wherever an item LEAVES the active set — completion (whatever action did
+	 * it), clear, or a write that drops it.
+	 */
+	const retireCheckpoint = (item: Todo) => {
+		journalCheckpoint("deactivate", item);
+		watch.delete(item.id);
+		lastCheckpointSig.delete(item.id);
+	};
+
 	/** What consumers care about: ids, texts, statuses and closed timing stretches. */
 	const sigOf = () =>
 		JSON.stringify({ n: nextId, t: todos.map((t) => [t.id, t.text, t.status, t.startedAt ?? 0, t.elapsedMs]) });
@@ -361,6 +372,12 @@ export default function (pi: ExtensionAPI) {
 	 * have no `checkpoint` field and get the mandatory default.
 	 */
 	const reconstruct = (ctx: ExtensionContext) => {
+		// A `/new` (or fork) in the same process builds a fresh list: the per-id watch
+		// counters and checkpoint signatures of the OLD list must not survive it, or the
+		// next list's item #1 inherits stale rounds and its `create` is misread as
+		// `modify`. Clear both, then reseed from what was actually rebuilt.
+		watch.clear();
+		lastCheckpointSig.clear();
 		todos = [];
 		nextId = 1;
 		const branch = ctx.sessionManager.getBranch();
@@ -533,7 +550,11 @@ export default function (pi: ExtensionAPI) {
 						unresolvedIds.push(change.id);
 						continue;
 					}
+					const wasCompleted = item.status === "completed";
 					if (!applyStatus(item, change.status, now)) lockedIds.push(change.id);
+					// Wire v3 lifecycle: an update that closes an item retires its checkpoint
+					// too — the deactivate row must not depend on which action did the close.
+					else if (change.status === "completed" && !wasCompleted) retireCheckpoint(item);
 				}
 				persist();
 				renderStatus(ctx as ExtensionContext);
@@ -581,9 +602,6 @@ export default function (pi: ExtensionAPI) {
 						details: { action, todos: [...todos], nextId } as TodoDetails,
 					};
 				}
-
-				// wire v3 lifecycle: the item (and its mandatory checkpoint) leaves the active set
-				journalCheckpoint("deactivate", item);
 
 				const rawEvidence = params.evidence as EvidenceInput | undefined;
 				const hasBody = !!(rawEvidence && rawEvidence.text !== undefined);
@@ -639,6 +657,11 @@ export default function (pi: ExtensionAPI) {
 					};
 				}
 
+				// wire v3 lifecycle: the checkpoint retires ONLY after the todo row actually
+				// landed. A rollback above leaves no deactivate row — otherwise the log
+				// would claim a closed checkpoint beside an item that is still open.
+				retireCheckpoint(item);
+
 				persist();
 				renderStatus(ctx as ExtensionContext);
 				// publish() only emits when the signature changed (it did); the journal's
@@ -658,9 +681,16 @@ export default function (pi: ExtensionAPI) {
 
 			if (action === "clear") {
 				const count = todos.length;
-				// wire v3 lifecycle: every removed item's checkpoint deactivates (one row each;
-				// lifecycle truth beats row-count frugality)
-				for (const t of todos) journalCheckpoint("deactivate", t);
+				// wire v3 lifecycle: every open item's checkpoint deactivates (one row each;
+				// lifecycle truth beats row-count frugality). Already-retired (completed)
+				// items must not deactivate twice.
+				for (const t of todos) {
+					if (t.status !== "completed") retireCheckpoint(t);
+					else {
+						lastCheckpointSig.delete(t.id);
+						watch.delete(t.id);
+					}
+				}
 				todos = [];
 				// `nextId` deliberately survives a clear: item ids are join keys, so they
 				// must never be reused inside one session (a second list's #1 would
@@ -697,13 +727,21 @@ export default function (pi: ExtensionAPI) {
 				// default (fallback-only, PI_WORKFEED_CHECKPOINT_ROUNDS rounds)
 				const checkpoint = normalizeCheckpoint(raw.checkpoint);
 				const item: Todo = prev ? { ...prev, checkpoint } : { id: nextId++, text, status, elapsedMs: 0, checkpoint };
+				const wasActive = !!prev && item.status !== "completed";
 				applyStatus(item, status, now);
 				next.push(item);
+				// Wire v3 lifecycle: a write that closes a previously ACTIVE item retires the
+				// checkpoint (same rule as update and complete). An item born completed never
+				// had an active checkpoint — retiring it would fabricate a deactivate row.
+				if (status === "completed" && wasActive) retireCheckpoint(item);
 			}
 
 			// wire v3 lifecycle: create for new items, modify when an existing item's
-			// checkpoint actually changed, deactivate for items dropped by this write
+			// checkpoint actually changed, deactivate for items dropped by this write.
+			// Completed items are skipped here: their checkpoint was already retired above
+			// (and its signature removed), so re-journaling would fabricate a `create`.
 			for (const item of next) {
+				if (item.status === "completed") continue;
 				const sig = checkpointSigOf(item);
 				const before = lastCheckpointSig.get(item.id);
 				if (before === undefined) journalCheckpoint("create", item);
@@ -711,9 +749,12 @@ export default function (pi: ExtensionAPI) {
 				lastCheckpointSig.set(item.id, sig);
 			}
 			for (const gone of dropped) {
-				journalCheckpoint("deactivate", gone);
-				lastCheckpointSig.delete(gone.id);
-				watch.delete(gone.id);
+				// an item that was already retired (completed) must not deactivate twice
+				if (gone.status !== "completed") retireCheckpoint(gone);
+				else {
+					lastCheckpointSig.delete(gone.id);
+					watch.delete(gone.id);
+				}
 			}
 
 			const actives = next.filter((t) => t.status === "in_progress");
