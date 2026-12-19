@@ -1,0 +1,80 @@
+name: publish
+
+# Publish to npm with provenance on a version tag push (v*).
+# Provenance requires the GitHub OIDC token, so `id-token: write` is mandatory here —
+# a local `npm publish` cannot mint it (no CI provider context).
+#
+# pi-workfeed is a pi EXTENSION package: no bin, no dist, no build step. The pi host
+# loads the shipped TypeScript (extensions/*/index.ts) and resolves the peer packages at
+# runtime, so this workflow only gates (tests + pack manifest) and publishes.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Pack only, do not publish"
+        type: boolean
+        default: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # required for npm provenance attestation
+    # environment: npm   # optional: add protection rules via a GitHub environment
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # tags available for the version sanity check
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.23"
+          registry-url: https://registry.npmjs.org
+
+      # No `npm install`: the suite stubs the peer packages (test/stubs/pi-loader.mjs) and
+      # publishing needs no node_modules.
+      - name: Gate — full suite
+        run: node --experimental-strip-types test/run.mjs
+
+      - name: Gate — pack manifest
+        run: npm pack --dry-run
+
+      - name: Sanity — tag matches package version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME#v}"
+          PKG="$(node -p "require('./package.json').version")"
+          echo "tag=v$TAG package=$PKG"
+          [ "$TAG" = "$PKG" ] || { echo "::error::tag version $TAG != package version $PKG"; exit 1; }
+
+      - name: Publish with provenance
+        if: ${{ !inputs.dry_run }}
+        run: npm publish --access public --provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Post-publish verification
+        if: ${{ !inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          PKG="$(node -p "require('./package.json').version")"
+          for i in 1 2 3 4 5 6; do
+            if npm view "pi-workfeed@$PKG" version >/dev/null 2>&1; then echo "live: $PKG"; break; fi
+            echo "not propagated yet, retry $i"; sleep 20
+          done
+          PREFIX="$(mktemp -d)"
+          npm install --prefix "$PREFIX" --no-audit --no-fund "pi-workfeed@$PKG"
+          ROOT="$PREFIX/node_modules/pi-workfeed"
+          test -f "$ROOT/extensions/todo/index.ts"
+          test -f "$ROOT/extensions/journal/index.ts"
+          test -d "$ROOT/skills"
+          test -d "$ROOT/schemas"
+          test -f "$ROOT/README.md"
+          test -f "$ROOT/CHANGELOG.md"
+          test ! -e "$ROOT/test" || { echo "::error::test/ leaked into the published tarball"; exit 1; }
+          echo "published $PKG ships the expected files layout"
