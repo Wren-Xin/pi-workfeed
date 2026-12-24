@@ -24,6 +24,8 @@ import {
 	buildDigest,
 	type DigestInput,
 	type EvidenceRecord,
+	type ItemFiles,
+	type ItemTransition,
 	type LogIntegrity,
 	type TaskStats,
 	type TodoItem,
@@ -95,6 +97,11 @@ const EVENT_TYPES = new Set([
 	// wire v3: checkpoint lifecycle and firing (0.3.0 checkpoint mechanism)
 	"checkpoint",
 ]);
+
+// A4-b: which tool names touch a file, and which side. The path lives in `args` on tool START
+// rows; `slimArgs` keeps a path for exactly these tools. bash/powershell/unknown carry none.
+const WRITE_TOOLS = new Set(["write", "edit"]);
+const READ_TOOLS = new Set(["read", "grep", "ls"]);
 
 /**
  * Envelope check from the protocol, kept here so a consumer can reuse it.
@@ -244,6 +251,13 @@ export function aggregate(
 	const checkpointFires: Array<{ trigger?: string; itemId?: number; ts: number; task?: number }> = [];
 	const checkpointCounts = { create: 0, modify: 0, deactivate: 0, fire: 0, rearm: 0 };
 	const todoRowTs: number[] = [];
+	// A4-a: status-move fold, read-only, from the todo snapshots. An item enters at "pending";
+	// each observed change is one row; dropping an unfinished item folds once as "→ dropped".
+	const transitions: ItemTransition[] = [];
+	const lastStatusById = new Map<number, string>();
+	// A4-b: per-work-item file footprint, read-only, from `args` on tool START rows. Counts track
+	// every file-tool call even when no path survived, so a redacted session shows "未采集".
+	const filesAgg = new Map<number, { writes: Map<string, number>; reads: Map<string, number>; writeCalls: number; readCalls: number }>();
 	let evidenceFailed = 0;
 	let lastEvidenceFailedReason: string | undefined;
 	// v3 turn.end rows carry an error {class, message}; the digest was wrongly
@@ -306,6 +320,27 @@ export function aggregate(
 			case "tool": {
 				if (e.phase === "start") {
 					startIds.add(String(e.id ?? ""));
+					// A4-b: read the path off the args on the START row (`args` never reaches the
+					// end row). Attribute by the row's own `item` (0 = unattributed). The call is
+					// counted whether or not a path is present, so a redacted session is not a zero.
+					const tname = String(e.name ?? "");
+					const isWrite = WRITE_TOOLS.has(tname);
+					const isRead = READ_TOOLS.has(tname);
+					if (isWrite || isRead) {
+						const bucket = typeof e.item === "number" ? e.item : 0;
+						const rec =
+							filesAgg.get(bucket) ??
+							({ writes: new Map<string, number>(), reads: new Map<string, number>(), writeCalls: 0, readCalls: 0 } as { writes: Map<string, number>; reads: Map<string, number>; writeCalls: number; readCalls: number });
+						if (isWrite) rec.writeCalls += 1;
+						else rec.readCalls += 1;
+						const args = e.args as { path?: unknown } | undefined;
+						const path = args && typeof args.path === "string" && args.path ? args.path : undefined;
+						if (path) {
+							const m = isWrite ? rec.writes : rec.reads;
+							m.set(path, (m.get(path) ?? 0) + 1);
+						}
+						filesAgg.set(bucket, rec);
+					}
 					break;
 				}
 				if (e.phase !== "end") break;
@@ -343,17 +378,38 @@ export function aggregate(
 					const id = typeof it.id === "number" ? it.id : i + 1;
 					seen.add(id);
 					const prev = itemsById.get(id);
+					const status = typeof it.status === "string" ? it.status : prev?.status ?? "pending";
+					// A4-a: fold one move whenever the observed status differs from the last one for
+					// this item. An unseen item enters at "pending" (the model's start state), so an
+					// item first listed directly as in_progress still records pending → in_progress.
+					// Always track the latest observed status (even on a no-move snapshot) so a later
+					// drop of a never-advanced (still-pending) item is still folded as pending → dropped.
+					const from = lastStatusById.get(id) ?? "pending";
+					if (status !== from) transitions.push({ id, from, to: status, ts: e.ts ?? 0, task: e.task ?? 0 });
+					lastStatusById.set(id, status);
 					itemsById.set(id, {
 						id,
 						text: typeof it.text === "string" ? it.text : prev?.text ?? "",
-						status: typeof it.status === "string" ? it.status : prev?.status ?? "pending",
+						status,
 						elapsedMs: typeof it.elapsedMs === "number" ? it.elapsedMs : prev?.elapsedMs ?? 0,
 						dropped: false,
 					});
 				});
 				// An item that vanished from the list was cleared away; its timing is a fact
 				// that already happened, so it is marked rather than deleted (protocol I8).
-				for (const [id, it] of itemsById) if (!seen.has(id)) it.dropped = true;
+				for (const [id, it] of itemsById) {
+					if (seen.has(id)) continue;
+					if (!it.dropped) {
+						const last = lastStatusById.get(id);
+						// A4-a: clearing an UNFINISHED item is a real abandonment move → fold once.
+						// Clearing a completed item is list bookkeeping, not a status transition → skip.
+						if (last && last !== "completed") {
+							transitions.push({ id, from: last, to: "dropped", ts: e.ts ?? 0, task: e.task ?? 0 });
+							lastStatusById.set(id, "dropped");
+						}
+						it.dropped = true;
+					}
+				}
 				break;
 			}
 			case "evidence": {
@@ -475,6 +531,21 @@ export function aggregate(
 		tasks,
 		tools,
 		todos: [...itemsById.values()],
+		// A4 read-only projections (absent when nothing was recorded, so "no section" = "no signal")
+		...(transitions.length > 0 ? { transitions } : {}),
+		...(filesAgg.size > 0
+			? {
+					filesByItem: [...filesAgg.entries()].map(
+						([item, a]): ItemFiles => ({
+							item,
+							writes: [...a.writes.entries()].map(([path, count]) => ({ path, count })),
+							reads: [...a.reads.entries()].map(([path, count]) => ({ path, count })),
+							writeCalls: a.writeCalls,
+							readCalls: a.readCalls,
+						}),
+					),
+				}
+			: {}),
 		// wire v3 anomaly sources (absent when empty, so "no line" = "nothing happened")
 		...(pids.size > 1
 			? {

@@ -61,6 +61,37 @@ export interface TodoItem {
 }
 
 /**
+ * A4-a: one observed status move of a work item, folded read-only from the `todo` snapshots
+ * already in the JSONL (no wire field, no event type). An unseen item enters at `pending` (the
+ * model's start state), so an item first listed directly as `in_progress` still records one
+ * move; an unfinished item cleared from the list folds as a single `→ dropped`. Purely derived.
+ */
+export interface ItemTransition {
+	id: number;
+	from: string;
+	to: string;
+	ts: number;
+	task: number;
+}
+
+/**
+ * A4-b: the file footprint of one work item, folded read-only from the `args` recorded on tool
+ * START rows (`args` lives there, never on the end row). `writes` = write/edit paths, `reads` =
+ * read/grep/ls paths, each with a call count. `writeCalls` / `readCalls` count EVERY such call
+ * whether or not a path survived, so a session recorded with `PI_WORKFEED_ARGS=off|shape` or
+ * `PI_WORKFEED_CONTENT=0` can be shown as "not collected" instead of "touched no files" — the
+ * absence is a recording policy, not zero work (protocol I8).
+ */
+export interface ItemFiles {
+	/** work item id; 0 = file-tool calls with no item attribution */
+	item: number;
+	writes: Array<{ path: string; count: number }>;
+	reads: Array<{ path: string; count: number }>;
+	writeCalls: number;
+	readCalls: number;
+}
+
+/**
  * One completion evidence package, aggregated from `t:"evidence"` lines (wire v2).
  * The body is intentionally NOT part of this record: the digest carries only a
  * length and checkable leads. The full body, when present, stays in the JSONL.
@@ -119,6 +150,10 @@ export interface DigestInput {
 	tasks: TaskStats[];
 	tools: ToolRecord[];
 	todos: TodoItem[];
+	/** A4-a: observed status moves, folded read-only from the todo snapshots; absent when none */
+	transitions?: ItemTransition[];
+	/** A4-b: per-work-item file footprint, folded read-only from recorded tool args; absent when no file-tool call */
+	filesByItem?: ItemFiles[];
 	/** completion evidence packages collected; absent when none were submitted */
 	evidence?: EvidenceStats;
 	/** prompt→settle timeline facts: task-time sum vs real span, and overlapping pairs */
@@ -581,6 +616,71 @@ export function buildDigest(input: DigestInput): string {
 		lines.push("_elapsed is wall-clock time while the item was in_progress — model, tool and human wait all count, and it may span several tasks. A \"—\" row had no measured in_progress interval (typically a batch status flip), not zero work._");
 	}
 	lines.push("");
+
+	// ---- item transitions (A4-a) ----
+	// Read-only fold of the todo snapshots: when each work item's status actually moved, so the
+	// reader sees progress over time without re-merging snapshots. An item enters at "pending";
+	// dropping an unfinished item is a "→ dropped" move. Derived from rows already in the log.
+	const transitions = input.transitions ?? [];
+	if (transitions.length > 0) {
+		const shown = transitions.slice(-20);
+		lines.push(`## item transitions (${transitions.length})`);
+		lines.push("");
+		lines.push("| item | transition | at | task |");
+		lines.push("|---|---|---|---|");
+		for (const tr of shown) {
+			lines.push(`| ${tr.id} | ${tr.from} → ${tr.to} | ${new Date(tr.ts).toISOString().slice(11, 19)}Z | ${tr.task} |`);
+		}
+		lines.push("");
+		if (transitions.length > shown.length) {
+			lines.push(`_showing the last ${shown.length} of ${transitions.length} moves_`);
+			lines.push("");
+		}
+	}
+
+	// ---- files by item (A4-b) ----
+	// Read-only fold of `args.path` from tool START rows, grouped by work item, then compressed:
+	// paths are made relative to the session cwd when they fall under it, repeated calls fold to
+	// "×N", the first 5 write and 5 read paths per item are listed (writes first), and a call
+	// whose args were not recorded is shown as "未采集" rather than dropped — absence of a path is
+	// a recording policy, not "no file was touched". This surfaces captured data only; it adds no
+	// way to edit or reconstruct what was not written.
+	const filesByItem = input.filesByItem ?? [];
+	if (filesByItem.length > 0) {
+		const cwd = (input.cwd || "").replace(/[\\/]+$/, "");
+		const rel = (p: string): string =>
+			cwd && (p.startsWith(cwd + "/") || p.startsWith(cwd + "\\")) ? p.slice(cwd.length + 1) : p;
+		const cap = (arr: Array<{ path: string; count: number }>, mark: string, more: string): string[] => {
+			const top = arr.slice(0, 5);
+			const overflow = arr.length - top.length;
+			const parts = top.map((f) => `${mark}${clip(f.path.replace(/\|/g, "\\|"), 48)}${f.count > 1 ? `×${f.count}` : ""}`);
+			if (overflow > 0) parts.push(`(+${overflow}${more})`);
+			return parts;
+		};
+		const ordered = [...filesByItem].sort((a, b) => a.item - b.item);
+		const shownItems = ordered.slice(0, 8);
+		lines.push(`## files by item (${filesByItem.length} ${filesByItem.length === 1 ? "item" : "items"})`);
+		lines.push("");
+		for (const fi of shownItems) {
+			const label = fi.item === 0 ? "_(unattributed)_" : `#${fi.item}`;
+			const knownW = fi.writes.reduce((a, x) => a + x.count, 0);
+			const knownR = fi.reads.reduce((a, x) => a + x.count, 0);
+			const missW = Math.max(0, fi.writeCalls - knownW);
+			const missR = Math.max(0, fi.readCalls - knownR);
+			const parts = [
+				...cap(fi.writes.map((w) => ({ path: rel(w.path), count: w.count })), "+", " w)"),
+				...cap(fi.reads.map((r) => ({ path: rel(r.path), count: r.count })), "~", " r)"),
+			];
+			if (missW > 0) parts.push(`_(w not collected ${missW})_`);
+			if (missR > 0) parts.push(`_(r not collected ${missR})_`);
+			lines.push(`- ${label} (${fi.writeCalls}w ${fi.readCalls}r): ${parts.join(" ")}`);
+		}
+		lines.push("");
+		if (ordered.length > shownItems.length) {
+			lines.push(`_showing ${shownItems.length} of ${ordered.length} items by id_`);
+			lines.push("");
+		}
+	}
 
 	return lines.join("\n");
 }

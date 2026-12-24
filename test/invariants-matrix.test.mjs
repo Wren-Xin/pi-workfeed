@@ -16,7 +16,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { register } from "node:module";
-import { parseLogDetailed } from "../extensions/journal/replay.ts";
+import { parseLogDetailed, aggregate } from "../extensions/journal/replay.ts";
+import { buildDigest } from "../extensions/journal/digest.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ext = join(here, "..", "extensions");
@@ -184,6 +185,55 @@ check("J-4 re-complete appended no second package (evidence idempotent)", jlines
 //  covered end-to-end by test/evidence-write.test.mjs; not duplicated here.)
 const torn = parseLogDetailed('{"v":3,"ts":1,"sid":"x","task":0,"t":"session","pid":1,"reason":"startup"}\n{"v":3,"ts":2,"si');
 check("J-5 an interrupted final line is flagged tornTail, not skipped", torn.integrity.tornTail, 2);
+
+// ---- A4 read-only digest projections (transitions / per-item files) ----
+// These bind the 0.4 projection promises against synthetic streams: the digest shows only
+// what the todo/tool rows already carry. The A4-a fold never touches the wire.
+const a4ev = [
+	{ v: 3, ts: 1, sid: "a4", task: 1, t: "session", pid: 1, cwd: "/repo" },
+	{ v: 3, ts: 2, sid: "a4", task: 1, t: "todo", rev: 1, pid: 1, items: [{ id: 42, status: "in_progress", elapsedMs: 0, text: "a" }, { id: 43, status: "pending", elapsedMs: 0, text: "b" }] },
+	{ v: 3, ts: 3, sid: "a4", task: 1, t: "todo", rev: 2, pid: 1, items: [{ id: 42, status: "completed", elapsedMs: 500, text: "a" }] },
+	{ v: 3, ts: 4, sid: "a4", task: 1, t: "todo", rev: 3, pid: 1, items: [] }, // both vanish: 42 completed→ skip, 43 already dropped → skip
+];
+const a4tr = aggregate(a4ev, { cwd: "/repo" }, undefined).transitions ?? [];
+check("J-6 (A4-a) moves folded incl abandoned-pending drop (exactly 3)", a4tr.length, 3);
+check("J-6 (A4-a) a completed item cleared from the list is NOT folded to dropped", a4tr.some((t) => t.id === 42 && t.to === "dropped"), false);
+check("J-6 (A4-a) an unfinished pending item cleared folds pending → dropped", a4tr.some((t) => t.id === 43 && t.from === "pending" && t.to === "dropped"), true);
+check("J-6 (A4-a) the 42 entry+completion moves are both recorded", a4tr.filter((t) => t.id === 42).map((t) => t.to), ["in_progress", "completed"]);
+
+const a4bev = [
+	{ v: 3, ts: 1, sid: "a4b", task: 1, t: "session", pid: 1, cwd: "/repo" },
+	{ v: 3, ts: 2, sid: "a4b", task: 1, item: 5, t: "todo", rev: 1, pid: 1, items: [{ id: 5, status: "in_progress", elapsedMs: 0, text: "x" }] },
+	{ v: 3, ts: 3, sid: "a4b", task: 1, item: 5, t: "tool", phase: "start", id: "r1", name: "read", pid: 1, args: { path: "/repo/src/a.ts" } },
+	{ v: 3, ts: 4, sid: "a4b", task: 1, item: 5, t: "tool", phase: "start", id: "r2", name: "read", pid: 1, args: { path: "/repo/src/a.ts" } },
+	{ v: 3, ts: 5, sid: "a4b", task: 1, item: 5, t: "tool", phase: "start", id: "w1", name: "edit", pid: 1, args: { path: "/repo/src/a.ts" } },
+	{ v: 3, ts: 6, sid: "a4b", task: 1, t: "tool", phase: "start", id: "g1", name: "grep", pid: 1, args: { path: "/repo/src" } }, // no item → unattributed
+	{ v: 3, ts: 7, sid: "a4b", task: 1, t: "tool", phase: "start", id: "b1", name: "bash", pid: 1, args: { command: "ls src" } }, // not a file tool
+];
+const a4bagg = aggregate(a4bev, { cwd: "/repo" }, undefined);
+const a4bmd = buildDigest(a4bagg);
+const f5 = a4bagg.filesByItem?.find((f) => f.item === 5);
+check("J-7 (A4-b) item 5 folds one distinct write path", f5?.writes.length, 1);
+check("J-7 (A4-b) a repeat read on one path folds to count 2", f5?.reads.find((r) => r.path === "/repo/src/a.ts")?.count, 2);
+check("J-7 (A4-b) writeCalls/readCalls count every call incl repeats", f5 ? [f5.writeCalls, f5.readCalls] : null, [1, 2]);
+const filesUn = a4bagg.filesByItem?.find((f) => f.item === 0);
+check("J-7 (A4-b) a grep with no item attribution lands in the unattributed bucket", filesUn?.readCalls, 1);
+check("J-7 (A4-b) a bash call never becomes a file entry", a4bagg.filesByItem?.some((f) => [...f.reads, ...f.writes].some((p) => /command|ls src/.test(p.path))), false);
+check("J-7 (A4-b) the cwd prefix is stripped in the rendered path", a4bmd.includes("~src/a.ts×2"), true);
+check("J-7 (A4-b) files section is rendered", a4bmd.includes("## files by item"), true);
+
+const a4cev = [
+	{ v: 3, ts: 1, sid: "a4c", task: 1, t: "session", pid: 1, cwd: "/repo" },
+	{ v: 3, ts: 2, sid: "a4c", task: 1, item: 7, t: "todo", rev: 1, pid: 1, items: [{ id: 7, status: "in_progress", elapsedMs: 0, text: "y" }] },
+	{ v: 3, ts: 3, sid: "a4c", task: 1, item: 7, t: "tool", phase: "start", id: "r1", name: "read", pid: 1 }, // no args (ARGS=off)
+	{ v: 3, ts: 4, sid: "a4c", task: 1, item: 7, t: "tool", phase: "start", id: "w1", name: "edit", pid: 1 }, // no args
+];
+const a4cagg = aggregate(a4cev, { cwd: "/repo" }, undefined);
+const f7 = a4cagg.filesByItem?.find((f) => f.item === 7);
+check("J-8 (A4-b) calls are counted with zero paths known", f7 ? [f7.writes.length, f7.reads.length, f7.writeCalls, f7.readCalls] : null, [0, 0, 1, 1]);
+const a4cmd = buildDigest(a4cagg);
+check("J-8 (A4-b) redacted args render as 'not collected', never a silent zero", a4cmd.includes("not collected 1"), true);
+check("J-8 (A4-b) the item still appears (a redacted session is not 'no work')", a4cmd.includes("#7 (1w 1r)"), true);
 
 // I-13: checkpoints are one-shot per armed period (the 0.4 redefinition) — fire once, then pause
 // until the model re-arms with a real change. Guards schema §14.5's new wording.

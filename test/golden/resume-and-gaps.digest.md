@@ -54,3 +54,16 @@ slowest calls
 | 2 | in_progress | — | - | fix the counter |
 
 _elapsed is wall-clock time while the item was in_progress — model, tool and human wait all count, and it may span several tasks. A "—" row had no measured in_progress interval (typically a batch status flip), not zero work._
+
+## item transitions (3)
+
+| item | transition | at | task |
+|---|---|---|---|
+| 1 | pending → in_progress | 02:40:02Z | 1 |
+| 2 | pending → in_progress | 02:41:42Z | 2 |
+| 1 | in_progress → dropped | 02:41:42Z | 2 |
+
+## files by item (2 items)
+
+- _(unattributed)_ (0w 2r): _(r not collected 2)_
+- #2 (1w 0r): _(w not collected 1)_
