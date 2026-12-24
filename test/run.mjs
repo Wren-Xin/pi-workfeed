@@ -29,6 +29,7 @@ const suites = [
 	{ file: "evidence-flow.test.mjs" },
 	{ file: "evidence-write.test.mjs" },
 	{ file: "todo-complete.test.mjs" },
+	{ file: "todo-cluster1.test.mjs" },
 	{ file: "sink-isolated-graphs.test.mjs" },
 	{ file: "tool-end-structured.test.mjs" },
 	{ file: "args-redact.test.mjs" },

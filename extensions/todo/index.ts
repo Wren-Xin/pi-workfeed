@@ -76,14 +76,18 @@ interface TodoDetails {
 	error?: string;
 	/** Items omitted by a partial write. The write was still applied; this is a warning, not a rejection. */
 	dropped?: Array<{ id: number; text: string; elapsedMs: number }>;
-	/** ids passed to action=update that no longer exist in the list */
+	/** ids passed to action=update or action=complete that no longer exist in the list */
 	unresolvedIds?: number[];
-	/** id passed to action=complete that was not in the list */
-	unresolvedId?: number;
 	/** true when a complete carried evidence and it was persisted atomically with the todo row */
 	evidenceRecorded?: boolean;
 	/** ids whose status change was refused by the completed-is-terminal guard */
 	lockedIds?: number[];
+	/** ids an `action=update` tried to finish; refused — completion must go through action=complete */
+	refusedCompletedIds?: number[];
+	/** ids completed from `pending` with no in_progress interval, so elapsed was not attributed */
+	unattributedIds?: number[];
+	/** id auto-advanced to in_progress after a complete, so later tool calls stay attributed */
+	advancedTo?: number;
 }
 
 /** Optional, example-only fields for a completion evidence package. */
@@ -187,6 +191,17 @@ const Params = Type.Object({
 	),
 	id: Type.Optional(
 		Type.Integer({ minimum: 1, description: "Item id to complete, from action=list (action=complete only)" }),
+	),
+	ids: Type.Optional(
+		Type.Array(Type.Integer({ minimum: 1 }), {
+			description: "Item ids to complete in ONE action=complete call; use id for a single item. Evidence, if given, is attached to each completed id.",
+		}),
+	),
+	auto_next: Type.Optional(
+		Type.Boolean({
+			description:
+				"action=complete: after finishing, promote the lowest-id pending item to in_progress so subsequent tool calls stay attributed (default true; pass false to disable)",
+		}),
 	),
 	evidence: Type.Optional(
 		Type.Object(
@@ -518,13 +533,13 @@ export default function (pi: ExtensionAPI) {
 		name: "workfeed_todo",
 		label: "Todo",
 		description:
-			"Maintain the task list and time each item automatically. action=write replaces the whole list (timing is kept for items whose text matches); action=update changes only the status of existing items by id; action=complete (with an id) finishes an item and may carry an evidence package; action=list is read-only; action=clear empties it. Completed items are locked and cannot be reopened — always finish via action=complete, never via update or write. Item ids keep counting up for the whole session and are never reused, so they stay unique join keys. Keep at most one item in_progress. Every item carries a mandatory checkpoint: when the item goes N turns without a todo update (or a declared signal fired without an update), a reminder is injected — declare a signal that matches a real progress step of that item, or rely on the fallback.",
+			"Maintain the task list and time each item automatically. action=write replaces the whole list (timing is kept for items whose text matches); action=update changes only the status of existing items by id and CANNOT finish one — marking completed there is refused; action=complete (with an id, or an ids array to finish several at once) is the only way to finish an item and may carry an evidence package; action=list is read-only; action=clear empties it. Completed items are locked and cannot be reopened. Keep at most one item in_progress; after a complete closes the last active item, the next pending one is auto-advanced to in_progress so later tool calls stay attributed (pass auto_next:false to stop it). Item ids keep counting up for the whole session and are never reused, so they stay unique join keys. Every item carries a mandatory checkpoint: when the item goes N turns without a todo update (or a declared signal fired without an update), a reminder is injected — declare a signal that matches a real progress step of that item, or rely on the fallback.",
 		promptSnippet: "Track work in a task list with per-item timing and mandatory checkpoints; record completion evidence",
 		promptGuidelines: [
-			"Use workfeed_todo with action=write for any work with more than one step — set up the list before you start, not after. To change progress, call action=update with the item id instead of re-sending the whole list; keep exactly one item in_progress.",
+			"Use workfeed_todo with action=write for any work with more than one step — set up the list before you start, not after. To change progress, call action=update with the item id to move it between pending and in_progress; keep exactly one item in_progress. action=update cannot finish an item: marking it completed there is refused.",
 			"Every item carries a mandatory checkpoint (defaulted when omitted): declare a signal matching a real step of that item (tool name, command substring, or output regex) plus a fallback round bound. When a checkpoint fires, call workfeed_todo immediately — the reminder means your list has drifted from reality.",
 			"Write the list in a turn of its own, before the tools it tracks. A tool call made while no item is in_progress is recorded with no item, so bundling the todo write with a bash/read call in the same turn costs that call its attribution and lowers the digest's attribution rate.",
-			"Call workfeed_todo again after each meaningful step so progress is visible. To finish an item, call action=complete with its id — never mark completion via action=update or by re-sending the list. Verify the result first.",
+			"Call workfeed_todo again after each meaningful step so progress is visible. To finish an item, call action=complete with its id (or ids=[...] to finish several in one call) — never mark completion via action=update. Completing the last in_progress item auto-advances the next pending one so timing and attribution keep running; pass auto_next:false only if you will set the next item yourself. Verify the result first.",
 			"Pass evidence with action=complete in the SAME call that finishes the item: free text in evidence.text describing what was checked and the result, plus optional commit / exitCode fields if useful. Evidence is recorded and locked at completion — it cannot be added or changed afterwards. Completing without evidence is allowed; evidence packages are optional and their absence is neutral, not a failure.",
 		],
 		parameters: Params,
@@ -544,10 +559,20 @@ export default function (pi: ExtensionAPI) {
 				const byId = new Map(todos.map((t) => [t.id, t]));
 				const unresolvedIds: number[] = [];
 				const lockedIds: number[] = [];
+				const refusedCompletedIds: number[] = [];
 				for (const change of changes) {
 					const item = byId.get(change.id);
 					if (!item) {
 						unresolvedIds.push(change.id);
+						continue;
+					}
+					// B (0.3.1): update is status-only progress tracking, never a finish.
+					// Closing an open item here silently bypassed action=complete and its
+					// evidence lock, so the audit chain broke (the reports' P0-1). Refuse it
+					// and point at the one compliant path. Re-sending `completed` on an
+					// already-completed item stays a harmless no-op below.
+					if (change.status === "completed" && item.status !== "completed") {
+						refusedCompletedIds.push(change.id);
 						continue;
 					}
 					const wasCompleted = item.status === "completed";
@@ -563,11 +588,21 @@ export default function (pi: ExtensionAPI) {
 					? `\n(note: unknown item id${unresolvedIds.length === 1 ? "" : "s"}: ${unresolvedIds.join(", ")})`
 					: "";
 				const lockNote = lockedIds.length
-					? `\n(note: item ${lockedIds.join(", ")} ${lockedIds.length === 1 ? "is" : "are"} completed and cannot be reopened; use action=complete for a finished item)`
+					? `\n(note: item ${lockedIds.join(", ")} ${lockedIds.length === 1 ? "is" : "are"} completed and cannot be reopened)`
+					: "";
+				const refuseNote = refusedCompletedIds.length
+					? `\n(refused: ${refusedCompletedIds.map((i) => `#${i}`).join(", ")} ${refusedCompletedIds.length === 1 ? "cannot" : "can"} be finished via action=update — use action=complete id=${refusedCompletedIds[0]}${refusedCompletedIds.length === 1 ? "" : " (or ids=[...])"} so completion is recorded with its evidence)`
 					: "";
 				return {
-					content: [{ type: "text", text: `${listText(todos, now)}${warn}${lockNote}` }],
-					details: { action, todos: [...todos], nextId, unresolvedIds, ...(lockedIds.length ? { lockedIds } : {}) } as TodoDetails,
+					content: [{ type: "text", text: `${listText(todos, now)}${warn}${lockNote}${refuseNote}` }],
+					details: {
+						action,
+						todos: [...todos],
+						nextId,
+						unresolvedIds,
+						...(lockedIds.length ? { lockedIds } : {}),
+						...(refusedCompletedIds.length ? { refusedCompletedIds } : {}),
+					} as TodoDetails,
 				};
 			}
 
@@ -580,26 +615,14 @@ export default function (pi: ExtensionAPI) {
 			}
 
 			if (action === "complete") {
-				const id = params.id;
-				if (!id) {
+				// H (0.3.1): complete accepts a single id OR an ids[] batch, so a model that
+				// finishes several items in one turn no longer round-trips per item (and no
+				// longer reaches for the now-refused action=update side door).
+				const targetIds: number[] = Array.isArray(params.ids) && params.ids.length ? params.ids : params.id ? [params.id] : [];
+				if (targetIds.length === 0) {
 					return {
-						content: [{ type: "text", text: "error: complete needs an id (from action=list)" }],
+						content: [{ type: "text", text: "error: complete needs an id or a non-empty ids array (from action=list)" }],
 						details: { action, todos: [...todos], nextId, error: "missing id" } as TodoDetails,
-					};
-				}
-				const item = todos.find((t) => t.id === id);
-				if (!item) {
-					return {
-						content: [{ type: "text", text: `error: no item with id ${id}` }],
-						details: { action, todos: [...todos], nextId, unresolvedId: id } as TodoDetails,
-					};
-				}
-				// Idempotent: completing an already-completed item is a no-op. A locked
-				// evidence package cannot be rewritten by calling complete again.
-				if (item.status === "completed") {
-					return {
-						content: [{ type: "text", text: `item #${id} is already completed; evidence (if any) is locked${listText(todos, now)}` }],
-						details: { action, todos: [...todos], nextId } as TodoDetails,
 					};
 				}
 
@@ -609,58 +632,94 @@ export default function (pi: ExtensionAPI) {
 					rawEvidence &&
 					((rawEvidence.commit !== undefined && rawEvidence.commit !== "") || rawEvidence.exitCode !== undefined)
 				);
-				const evidenceFields = hasBody || hasCheckable
-					? {
-							item: id,
-							textChars: rawEvidence?.text !== undefined ? Buffer.byteLength(rawEvidence.text, "utf8") : 0,
-							...(rawEvidence?.text !== undefined ? { text: rawEvidence.text } : {}),
-							...(rawEvidence?.commit ? { commit: rawEvidence.commit } : {}),
-							...(rawEvidence?.exitCode !== undefined ? { exitCode: rawEvidence.exitCode } : {}),
-						}
-					: undefined;
+				const evidenceFor = (id: number) =>
+					hasBody || hasCheckable
+						? {
+								item: id,
+								textChars: rawEvidence?.text !== undefined ? Buffer.byteLength(rawEvidence.text, "utf8") : 0,
+								...(rawEvidence?.text !== undefined ? { text: rawEvidence.text } : {}),
+								...(rawEvidence?.commit ? { commit: rawEvidence.commit } : {}),
+								...(rawEvidence?.exitCode !== undefined ? { exitCode: rawEvidence.exitCode } : {}),
+							}
+						: undefined;
 
-				// applyStatus owns the timing close; keep a copy so a failed write can be
-				// rolled back without leaving a stretched clock behind.
-				const before = { ...item };
-				if (!applyStatus(item, "completed", now)) {
-					return {
-						content: [{ type: "text", text: `error: item #${id} could not be completed` }],
-						details: { action, todos: [...todos], nextId, lockedIds: [id] } as TodoDetails,
+				const unresolvedIds: number[] = [];
+				const alreadyCompleted: number[] = [];
+				const evidenceIds: number[] = [];
+				const unattributedIds: number[] = [];
+				const failedIds: number[] = [];
+				let lastError: string | undefined;
+
+				for (const id of targetIds) {
+					const item = todos.find((t) => t.id === id);
+					if (!item) {
+						unresolvedIds.push(id);
+						continue;
+					}
+					// Idempotent: completing an already-completed item is a no-op; a locked
+					// evidence package cannot be rewritten by calling complete again.
+					if (item.status === "completed") {
+						alreadyCompleted.push(id);
+						continue;
+					}
+					// A (0.3.1): a pending item has no in_progress stretch, so its elapsed
+					// cannot be attributed. Record it so the gap is visible instead of a
+					// silent 0s (the reports' 5/6-items-0s cliff).
+					const wasPending = item.status === "pending";
+					const evidenceFields = evidenceFor(id);
+					// applyStatus owns the timing close; keep a copy so a failed write can be
+					// rolled back without leaving a stretched clock behind.
+					const before = { ...item };
+					if (!applyStatus(item, "completed", now)) continue;
+
+					// Build the snapshot AFTER the status change, so the atomic todo row carries
+					// the completed state (and the closed timing stretch), not the pre-complete
+					// one. It matches what publish() would emit, so the sink de-dups publish's row.
+					const snapshotForJournal = {
+						todos: todos.map((t) => ({ ...t })),
+						nextId,
+						// publish() increments rev once for this state change; mirror it so the
+						// row written here and the row the journal would derive agree.
+						rev: rev + 1,
+						sessionId: (ctx as ExtensionContext).sessionManager.getSessionId?.(),
 					};
+
+					try {
+						sink.writeComplete(snapshotForJournal, evidenceFields);
+					} catch (err) {
+						// Disk failed: undo the in-memory change so the todo is NOT marked
+						// completed, and say so plainly. The model can retry.
+						Object.assign(item, before);
+						// wire v3: leave a trace where the failure used to vanish. The row was
+						// not written, so this append is the ONLY record that a completion was
+						// even attempted — digest counts it, and the retry story becomes checkable.
+						sink.writeEvidenceFailed({ item: id, reason: `completion not persisted: ${(err as Error).message}` });
+						failedIds.push(id);
+						lastError = (err as Error).message;
+						continue;
+					}
+
+					// wire v3 lifecycle: the checkpoint retires ONLY after the todo row actually
+					// landed. A rollback above leaves no deactivate row — otherwise the log
+					// would claim a closed checkpoint beside an item that is still open.
+					retireCheckpoint(item);
+					if (evidenceFields) evidenceIds.push(id);
+					if (wasPending) unattributedIds.push(id);
 				}
 
-				// Build the snapshot AFTER the status change, so the atomic todo row carries
-				// the completed state (and the closed timing stretch), not the pre-complete
-				// one. It matches what publish() would emit, so the sink de-dups publish's row.
-				const snapshotForJournal = {
-					todos: todos.map((t) => ({ ...t })),
-					nextId,
-					// publish() increments rev once for this state change; mirror it so the
-					// row written here and the row the journal would derive agree.
-					rev: rev + 1,
-					sessionId: (ctx as ExtensionContext).sessionManager.getSessionId?.(),
-				};
-
-				try {
-					sink.writeComplete(snapshotForJournal, evidenceFields);
-				} catch (err) {
-					// Disk failed: undo the in-memory change so the todo is NOT marked
-					// completed, and say so plainly. The model can retry.
-					Object.assign(item, before);
-					// wire v3: leave a trace where the failure used to vanish. The row was
-					// not written, so this append is the ONLY record that a completion was
-					// even attempted — digest counts it, and the retry story becomes checkable.
-					sink.writeEvidenceFailed({ item: id, reason: `completion not persisted: ${(err as Error).message}` });
-					return {
-						content: [{ type: "text", text: `error: completion was not recorded — ${(err as Error).message}. The item is still open; retry action=complete.` }],
-						details: { action, todos: [...todos], nextId, error: `evidence write failed: ${(err as Error).message}` } as TodoDetails,
-					};
+				// A (0.3.1): the root of the attribution cliff. Once the last in_progress item
+				// closes, nothing is active, so every later tool call is recorded with no item
+				// (sink.setEnvelope → item undefined). Auto-advance keeps the chain alive: the
+				// next pending item opens a real stretch, and both timing and attribution
+				// recover. Disable with auto_next:false when the model wants to control it.
+				let advancedTo: number | undefined;
+				if (params.auto_next !== false && !todos.some((t) => t.status === "in_progress")) {
+					const nextPending = todos.filter((t) => t.status === "pending").sort((a, b) => a.id - b.id)[0];
+					if (nextPending) {
+						applyStatus(nextPending, "in_progress", now);
+						advancedTo = nextPending.id;
+					}
 				}
-
-				// wire v3 lifecycle: the checkpoint retires ONLY after the todo row actually
-				// landed. A rollback above leaves no deactivate row — otherwise the log
-				// would claim a closed checkpoint beside an item that is still open.
-				retireCheckpoint(item);
 
 				persist();
 				renderStatus(ctx as ExtensionContext);
@@ -668,13 +727,28 @@ export default function (pi: ExtensionAPI) {
 				// todo handler re-derives the same line and the sink de-dups it away.
 				publish(ctx as ExtensionContext);
 
+				let text = listText(todos, now);
+				if (evidenceIds.length === 1) text += "\n(evidence recorded and locked at completion)";
+				else if (evidenceIds.length > 1) text += `\n(evidence recorded and locked for ${evidenceIds.map((i) => `#${i}`).join(", ")})`;
+				if (unattributedIds.length)
+					text += `\n(⚠ ${unattributedIds.map((i) => `#${i}`).join(", ")} ${unattributedIds.length === 1 ? "was" : "were"} completed from pending — no in_progress interval, elapsed not attributed)`;
+				if (advancedTo !== undefined) text += `\n(advanced to #${advancedTo} — now in_progress, so later tool calls stay attributed)`;
+				if (alreadyCompleted.length) text += `\n(already completed, skipped: ${alreadyCompleted.map((i) => `#${i}`).join(", ")})`;
+				if (unresolvedIds.length) text += `\n(no item with id${unresolvedIds.length === 1 ? "" : "s"}: ${unresolvedIds.join(", ")})`;
+				if (failedIds.length)
+					text += `\n(error: completion was not recorded for ${failedIds.map((i) => `#${i}`).join(", ")} — ${lastError}. ${failedIds.length === 1 ? "The item is" : "The items are"} still open; retry action=complete.)`;
+
 				return {
-					content: [{ type: "text", text: `${listText(todos, now)}${evidenceFields ? "\n(evidence recorded and locked at completion)" : ""}` }],
+					content: [{ type: "text", text }],
 					details: {
 						action,
 						todos: [...todos],
 						nextId,
-						...(evidenceFields ? { evidenceRecorded: true } : {}),
+						...(evidenceIds.length ? { evidenceRecorded: true } : {}),
+						...(unresolvedIds.length ? { unresolvedIds } : {}),
+						...(unattributedIds.length ? { unattributedIds } : {}),
+						...(advancedTo !== undefined ? { advancedTo } : {}),
+						...(failedIds.length ? { error: `evidence write failed: ${lastError}` } : {}),
 					} as TodoDetails,
 				};
 			}

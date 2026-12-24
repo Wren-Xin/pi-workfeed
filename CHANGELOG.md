@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.3.1] - 2026-12-24
+
+Fixed (todo state machine — the defects the 12-19 session reports converged on; wire v3 unchanged):
+
+- **`action=update` silently finished items, bypassing the evidence lock.** The tool
+  description has always said completion goes through `action=complete` and "never via
+  update", but the code accepted `update → completed` with no warning, so the audit chain
+  broke (reports P0-1). It is now refused: the item is left untouched,
+  `details.refusedCompletedIds` names it, and the result points at `action=complete`.
+  Re-sending `completed` on an already-completed item stays a no-op, and a whole-list `write`
+  that closes an item still retires its checkpoint as before.
+- **Completing the last active item dropped attribution to zero.** Once nothing was
+  `in_progress`, every later tool call was recorded with no item and its time fell to `—`
+  (the reports' 4–28% attribution / 5-of-6-items-0s cliff). `action=complete` now
+  auto-advances the lowest-id pending item to `in_progress`, so timing and attribution keep
+  running; `auto_next:false` opts out. The advance is reported in the result and in
+  `details.advancedTo`.
+- **A `pending → complete` was a silent 0s.** Completing an item that never entered
+  `in_progress` now flags `details.unattributedIds` and prints why its elapsed is not
+  attributed, instead of hiding the gap.
+
+Added (backward-compatible; existing calls are unaffected):
+
+- **`action=complete` accepts an `ids` array** to finish several items in one call (shared
+  optional evidence), so a model that lands multiple steps in one turn no longer round-trips
+  per item or reaches for the now-refused `update` side door.
+
+Test suites: `test/todo-cluster1.test.mjs` (auto-advance, pending→complete warning, batch
+complete, `auto_next:false`, update refusal); `test/todo-update.test.mjs` and
+`test/checkpoint.test.mjs` updated to the new contract. `docs/verification.md` step 5 and the
+README todo description and roadmap updated to match.
+
 ## [0.3.0] - 2026-12-18
 
 Added:

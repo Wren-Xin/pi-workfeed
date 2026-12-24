@@ -50,6 +50,11 @@ const todoMod = await import(pathToFileURL(join(ext, "todo", "index.ts")).href);
 todoMod.default(pi);
 await pi.handlers.get("session_start")({ reason: "startup" }, ctx);
 
+// Bind the shared sink so a later action=complete persists atomically (this suite loads
+// only the todo extension, so the journal never binds it on its own).
+const sinkMod = await import(pathToFileURL(join(ext, "journal", "sink.ts")).href);
+sinkMod.setContext({ logPath: join(process.env.PI_WORKFEED_DIR, "upd.jsonl"), digestPath: "", sid: "sid-update", cwd: "D:\\demo", task: 1, pid: 1 });
+
 const run = (args) => pi.tools[0].execute("c", args, undefined, undefined, ctx);
 
 await run({ action: "write", todos: [
@@ -58,28 +63,35 @@ await run({ action: "write", todos: [
 ] });
 const before = pi.entries.at(-1).d;
 await new Promise((resolve) => setTimeout(resolve, 5));
-const updated = await run({ action: "update", updates: [{ id: 1, status: "completed" }] });
-const after = pi.entries.at(-1).d;
 
+// allowed: update moves status between pending and in_progress; timing survives.
+const reopened = await run({ action: "update", updates: [{ id: 1, status: "pending" }, { id: 2, status: "in_progress" }] });
+const after = pi.entries.at(-1).d;
 check("ids unchanged", after.todos.map((t) => t.id), [1, 2]);
 check("text unchanged", after.todos.map((t) => t.text), ["step one", "step two"]);
-check("status changed", after.todos.map((t) => t.status), ["completed", "pending"]);
-check("stretch closed", after.todos[0].startedAt === undefined, true);
-check("timing kept", after.todos[0].elapsedMs >= before.todos[0].elapsedMs, true);
+check("statuses moved", after.todos.map((t) => t.status), ["pending", "in_progress"]);
+check("step one timing kept", after.todos[0].elapsedMs >= before.todos[0].elapsedMs, true);
 check("nextId unchanged", after.nextId, before.nextId);
-check("details.action", updated.details.action, "update");
-check("unresolved ids empty", updated.details.unresolvedIds, []);
+check("details.action", reopened.details.action, "update");
+check("no refusals on legal updates", reopened.details.refusedCompletedIds, undefined);
 
-const unknown = await run({ action: "update", updates: [{ id: 1, status: "pending" }, { id: 99, status: "completed" }] });
+// B (0.3.1): update is status-only and CANNOT finish an item. Marking completed is
+// refused (the item is untouched) and points at action=complete — the one path that
+// locks evidence. This is the gate the reports' P0-1 asked for.
+const refuse = await run({ action: "update", updates: [{ id: 2, status: "completed" }] });
+check("update cannot complete an open item", refuse.details.todos.find((t) => t.id === 2).status, "in_progress");
+check("refusal reported", refuse.details.refusedCompletedIds, [2]);
+check("refusal names the safe path", /action=complete/.test(refuse.content[0].text), true);
+check("refusal is not silently applied", pi.entries.at(-1).d.todos.find((t) => t.id === 2).status, "in_progress");
+
+const unknown = await run({ action: "update", updates: [{ id: 99, status: "in_progress" }] });
 check("unknown id reported", unknown.details.unresolvedIds, [99]);
-// E5: completed is terminal — a rollback attempt is refused and reported, not applied.
-check("completed item cannot be rolled back to pending", unknown.details.todos[0].status, "completed");
-check("locked id is reported", unknown.details.lockedIds, [1]);
 
 const empty = await run({ action: "update", updates: [] });
 check("empty updates rejected", empty.details.error, "empty updates");
 
-// E5: no reopening a completed item via update either.
+// E5: completed is still terminal — a reopen attempt is refused and reported.
+await run({ action: "complete", id: 1 });
 const reopenAttempt = await run({ action: "update", updates: [{ id: 1, status: "in_progress" }] });
 check("completed item cannot be reopened", reopenAttempt.details.todos[0].status, "completed");
 check("no stretch was opened on the locked item", reopenAttempt.details.todos[0].startedAt, undefined);

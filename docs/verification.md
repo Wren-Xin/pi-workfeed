@@ -29,7 +29,7 @@ host, and this page is where the real evidence lives instead.
 | 2 | Write three todo items, one `in_progress` | one `todo` snapshot per change, ids 1–3, `rev` increments |
 | 3 | `bash`, `read`, `edit` | `start`/`end` pair per call, `durMs`, `exitCode`, `isError: false` |
 | 4 | A command that exits 3 | `isError: true`, listed under last failures, tool rollup counts it as failed |
-| 5 | Update items: first `completed`, second `in_progress` | ids kept (matched by text), later turns attribute to the new item |
+| 5 | `action=complete` the first item, `action=update` the second to `in_progress` | ids kept (matched by text); completing the last active item auto-advances the next pending one, and later turns attribute to the active item |
 | 6 | `clear` | empty snapshot; every item stays in the digest marked `dropped`, item timing kept |
 | 7 | `/compact` on a session that is too small | `compact_failed` carrying pi's own message ("Nothing to compact"), reported in data quality |
 | 8 | `/compact` on a large session | `compact` with `before` = 24604 tokens; the todo list survives — a tool call after compaction still carries the item that was in progress |

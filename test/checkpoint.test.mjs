@@ -144,16 +144,23 @@ const slice = () => {
 };
 let marker = readFileSync(logPath, "utf8").trim().split("\n").length;
 
-// update closes an open item -> exactly one deactivate
+// B (0.3.1): update can no longer finish an item. The refusal leaves the item open and
+// writes NO deactivate row; only action=complete (or a whole-list write) retires it.
 await run({ action: "write", todos: [
 	{ text: "tracked step", status: "in_progress", checkpoint: { signal: { kind: "tool", value: "bash" }, fallback: 2 } },
 	{ text: "side item", status: "pending" },
 ] });
 const sideId = (await run({ action: "list" })).details.todos.find((t) => t.text === "side item").id;
-await run({ action: "update", updates: [{ id: sideId, status: "completed" }] });
+const refused = await run({ action: "update", updates: [{ id: sideId, status: "completed" }] });
+check("update cannot complete", refused.details.refusedCompletedIds, [sideId]);
 {
 	const s = slice();
-	check("update-closed item deactivates", s.filter((r) => r.t === "checkpoint" && r.op === "deactivate" && r.itemId === sideId).length, 1);
+	check("refused update writes no deactivate", s.filter((r) => r.t === "checkpoint" && r.op === "deactivate" && r.itemId === sideId).length, 0);
+}
+await run({ action: "complete", id: sideId, auto_next: false });
+{
+	const s = slice();
+	check("complete-closed item deactivates once", s.filter((r) => r.t === "checkpoint" && r.op === "deactivate" && r.itemId === sideId).length, 1);
 }
 
 // a whole-list write that closes a previously ACTIVE item retires its checkpoint once;
