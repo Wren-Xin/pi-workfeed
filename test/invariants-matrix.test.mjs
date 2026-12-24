@@ -190,5 +190,22 @@ await run({ action: "update", updates: [{ id: oneshotId, status: "in_progress" }
 for (let i = 0; i < 2; i += 1) await fire("turn_end", {});
 check("I-13 a real response re-arms the checkpoint", countFires() - fires0, 2);
 
+// I-14 (Narrow A): touching one item must NOT revive another item's paused checkpoint.
+await reset();
+r = await run({ action: "write", todos: [
+	{ text: "nA", status: "in_progress", checkpoint: { fallback: 2 } },
+	{ text: "nB", status: "in_progress", checkpoint: { fallback: 2 } },
+] });
+const nA = idOf(r, "nA");
+const nB = idOf(r, "nB");
+const f0 = countFires();
+for (let i = 0; i < 2; i += 1) await fire("turn_end", {}); // both reach the bound -> 2 fires, both pause
+check("I-14 both checkpoints fire once then pause", countFires() - f0, 2);
+// touch only nA (a real change); nB was never addressed and must stay paused
+await run({ action: "update", updates: [{ id: nA, status: "pending" }] });
+await run({ action: "update", updates: [{ id: nA, status: "in_progress" }] });
+for (let i = 0; i < 2; i += 1) await fire("turn_end", {}); // nA re-arms and fires again; nB does not
+check("I-14 touching nA revives only nA (nB stays paused) [Narrow A]", countFires() - f0, 3);
+
 console.log(failures === 0 ? "RESULT: PASS" : `RESULT: FAIL (${failures})`);
 process.exit(failures === 0 ? 0 : 1);

@@ -316,6 +316,8 @@ export default function (pi: ExtensionAPI) {
 	const watch = new Map<number, Watch>();
 	/** last checkpoint signature per item, so lifecycle rows are written only on real changes */
 	const lastCheckpointSig = new Map<number, string>();
+	/** last per-item state signature, so a real change re-arms only the item(s) actually touched (Narrow A) */
+	const lastItemSig = new Map<number, string>();
 
 	const watchOf = (id: number): Watch => {
 		let w = watch.get(id);
@@ -366,21 +368,34 @@ export default function (pi: ExtensionAPI) {
 	 * what was last emitted, so an identical snapshot would only add a duplicate
 	 * line. Branch replay goes through the same rule.
 	 */
+	/** one item's state signature — the tuple that publish compares to decide "this item changed". */
+	const itemSigOf = (t: Todo): string => JSON.stringify([t.text, t.status, t.startedAt ?? 0, t.elapsedMs]);
+
 	const publish = (ctx: ExtensionContext) => {
 		const sig = sigOf();
 		if (sig === lastSig) return;
 		lastSig = sig;
 		rev += 1;
-		// a real state change is the model's response: re-arm every still-active
-		// checkpoint and restart its watch (rounds, signal, and the one-shot gate).
+		// Narrow A (0.4): a real change is the model's response, but only for the
+		// item(s) the change actually touched. Re-arm and restart the watch for a
+		// still-active item whose own state changed; leave other paused checkpoints
+		// paused and other counting watches counting. Touching item A must not revive
+		// a reminder for item B that the model has not addressed.
+		const seen = new Set<number>();
 		for (const t of todos) {
-			if (t.status === "in_progress") {
+			seen.add(t.id);
+			const isig = itemSigOf(t);
+			const changed = lastItemSig.get(t.id) !== isig;
+			lastItemSig.set(t.id, isig);
+			if (t.status === "in_progress" && changed) {
 				const w = watchOf(t.id);
 				w.roundsSinceUpdate = 0;
 				w.signalSeen = false;
 				w.armed = true;
 			}
 		}
+		// forget state for items no longer in the list so a removed id cannot inherit an old signature
+		for (const id of [...lastItemSig.keys()]) if (!seen.has(id)) lastItemSig.delete(id);
 		pi.events.emit("workfeed:todo", { todos: todos.map((t) => ({ ...t })), nextId, rev, sessionId: ctx.sessionManager.getSessionId?.() });
 	};
 
@@ -401,6 +416,7 @@ export default function (pi: ExtensionAPI) {
 		// `modify`. Clear both, then reseed from what was actually rebuilt.
 		watch.clear();
 		lastCheckpointSig.clear();
+		lastItemSig.clear();
 		todos = [];
 		nextId = 1;
 		const branch = ctx.sessionManager.getBranch();
