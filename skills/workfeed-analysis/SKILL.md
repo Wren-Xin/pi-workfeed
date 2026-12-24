@@ -256,6 +256,53 @@ Look for these before recommending anything generic:
 - **Compaction pressure** — many `compact` events in one task means the task is carrying
   more context than the window; suggest splitting it.
 
+## Across sessions
+
+One digest covers one session. To answer "over the week" or "across projects", read the
+digest files together — they are small, stable text and each already carries the numbers.
+The same rule holds across sessions as within one: the digest is derived, so confirm any
+number you will assert in that session's JSONL before stating it.
+
+Session logs live under `${PI_WORKFEED_DIR:-~/.pi/agent/logs}/<YYYY-MM-DD>/` as
+`workfeed-<sid>.digest.md` (one screen per session) and `workfeed-<sid>.jsonl` (truth layer).
+The directory is the local calendar date, so a range query is a glob over `<YYYY-MM-DD>`, not a
+sort on `ts`. Join sessions by `sid` (the file name) and continue with `task` / `item` inside.
+
+- **Which tool fails most across a period** — pull the storm line from each digest:
+
+  ```sh
+  grep -h "retry storms:" ~/.pi/agent/logs/*/workfeed-*.digest.md
+  ```
+
+  To go from the storm tool to the offending commands, filter that session's truth layer:
+
+  ```sh
+  grep -h '"phase":"end"' ~/.pi/agent/logs/<date>/workfeed-<sid>.jsonl | grep '"isError":true'
+  ```
+
+- **Attribution trend** — whether list discipline is degrading over time:
+
+  ```sh
+  for f in ~/.pi/agent/logs/*/workfeed-*.digest.md; do
+    printf "%-40s " "$(basename "$f")"; grep -m1 "item attribution:" "$f"
+  done
+  ```
+
+  A falling per-session percentage means the model updates the list less often; read it next
+  to the same file's checkpoint line before blaming tooling — high `fired` with a high
+  `fallback` share means checkpoints are firing on the turn counter, not on real progress.
+
+- **Where time concentrates across a period** — the digest shows only one session's item table,
+  so aggregate the work items from the truth layer when the question spans sessions:
+
+  ```sh
+  grep -h '"t":"todo"' ~/.pi/agent/logs/*/workfeed-*.jsonl   # then sum each item's elapsedMs by item id
+  ```
+
+Keep cross-session claims at the resolution the data supports: per-tool and per-work-item
+shares are robust; a single item's elapsed across sessions is not comparable (an id means
+"the Nth item of *that* session", not a shared label).
+
 ## Output shape
 
 1. State the 01 classification first, with the headline number and any damage statement.
