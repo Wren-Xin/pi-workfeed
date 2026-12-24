@@ -1,5 +1,46 @@
 # Changelog
 
+## [0.4.0] - 2026-12-25
+
+Wire v3, extended **additively** (`SCHEMA_VERSION` stays 3, no new event type): a checkpoint
+`rearm` op, `afterMs` / `elapsedMs` fields, and `trigger` gains `turns` / `time` (the legacy
+`fallback` spelling is still read). This is a new-capability line, so it is a minor bump.
+
+Changed — checkpoints are redefined (boundary + count, blocking, one-shot):
+
+- **Every tracked todo item must now carry a checkpoint of two types** — a boundary `signal`
+  (tool name / command substring / output regex) plus at least one count bound (`fallback`
+  turns and/or `afterMs` wall-clock). A `write` where any tracked (pending / in_progress) item
+  omits either type is **refused in full** — nothing is applied (a born-completed item is
+  exempt). The tool no longer defaults a checkpoint away: the model owns the finish condition.
+- **A checkpoint is one-shot.** When its signal is reached, its turn bound elapses, or its time
+  bound elapses with no real change, it fires once (`trigger: signal | turns | time`) then
+  disarms and stays silent until the model responds. A real change to that same item re-arms it
+  and writes a `rearm` row (the digest's `re-armed` figure). Re-arming is per item — touching
+  one item no longer revives another item's paused watch (Narrow A).
+- `PI_WORKFEED_CHECKPOINT_ROUNDS` is now only the reconstruction fallback for pre-redesign
+  entries, never a silent default stamped onto a new write.
+
+Added:
+
+- **Completion evidence leads surface read-only in `action=list`** — a completed item shows
+  `[evidence: <commit7> exit <n> <textChars>c]` or `[no evidence]`. The leads are locked at
+  completion (a re-complete is a no-op): evidence stays append-only and has no editing entry
+  point, because a revisionable lead is a forgeable one.
+- **`## item transitions` and `## files by item`** in the digest — both read-only folds of rows
+  already in the JSONL. Transitions list each work item's observed status moves (an item enters
+  at `pending`; clearing an unfinished item folds once as `→ dropped`, clearing a completed one
+  stays silent). Files list each item's footprint from recorded tool args, cwd-relative, with
+  repeated calls folded to `×N`, and a session recorded with `PI_WORKFEED_ARGS=off|shape` or
+  `PI_WORKFEED_CONTENT=0` shows the calls as **not collected** rather than as zero. Neither adds
+  a wire field, a reconstructed path, or a way to edit what was captured.
+- **Cross-session querying** in the bundled analysis skill — an `## Across sessions` section for
+  globbing date folders to compare retry storms, attribution trend, and time concentration across
+  many digests, keeping digest-first / confirm-in-JSONL discipline.
+- **Matrix invariants** for the recording layer (envelope completeness, per-line `pid` on v3, one
+  evidence row per completion, torn-tail reported) and a row binding the "evidence is locked at
+  completion" promise so any future revision path turns red.
+
 ## [0.3.3] - 2026-12-24
 
 Changed (evidence lead-strength split; wire v3 unchanged, digest layer only):
