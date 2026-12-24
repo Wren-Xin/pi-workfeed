@@ -253,5 +253,21 @@ const rearms = readdirSync(logRoot)
 	.filter((l) => l.t === "checkpoint" && l.op === "rearm" && l.itemId === rearmId).length;
 check("I-16 reviving a fired checkpoint writes a rearm row", rearms >= 1, true);
 
+// I-17 (0.4, A5 rejected): evidence is LOCKED at completion — re-completing with a different
+// package must NOT rewrite the leads the list surfaces. This binds the tool's "Completed items
+// are locked" promise and the A5 rejection ("可以修订等于可以伪造证据") to a red row if a revision
+// path ever opens. Journal-side idempotency is J-3/J-4; this is the item-level lead lock (what
+// `action=list` shows), so a future change that mutates `item.evidence` after completion fails here.
+await reset();
+r = await run({ action: "write", todos: [{ text: "lockev", status: "in_progress" }] });
+const lockId = idOf(r, "lockev");
+await run({ action: "complete", id: lockId, evidence: { text: "first package body", commit: "feedface", exitCode: 0 } });
+const leadAfterFirst = (await run({ action: "list" })).details.todos.find((t) => t.id === lockId)?.evidence;
+await run({ action: "complete", id: lockId, evidence: { text: "second attempt different", commit: "0badface", exitCode: 1 } });
+const leadAfterSecond = (await run({ action: "list" })).details.todos.find((t) => t.id === lockId)?.evidence;
+check("I-17 (A5) re-complete does not rewrite the locked commit lead", leadAfterSecond?.commit, "feedface");
+check("I-17 (A5) the locked leads are identical across a re-complete", leadAfterSecond, leadAfterFirst);
+check("I-17 (A5) textChars lead is still the first package (not the second)", leadAfterSecond?.textChars, 18);
+
 console.log(failures === 0 ? "RESULT: PASS" : `RESULT: FAIL (${failures})`);
 process.exit(failures === 0 ? 0 : 1);
