@@ -174,7 +174,7 @@ line is a count from the truth layer — quote it with its source event type:
 | `concurrent writers: pids …` / `writer restarts: pid A→B (gap …)` | v3 `pid` windows: overlapping windows mean two processes wrote one file (`sum(taskMs)` double-counts); a gap between windows is a sequential restart. |
 | `unfinished tool calls: N` | Starts without ends; their time is missing from every total. |
 | `retry storms: bash ×4` | ≥3 consecutive same-name failures — the fix is usually the command, not the model. |
-| `checkpoints: C created, M modified, D deactivated; fired F (signal S, fallback B), responded R, ignored I` | Checkpoint trigger accounting, from `t:"checkpoint"` rows. A checkpoint is **one-shot**: it fires once per armed period, then pauses until the model re-arms it with a real change. `fired` counts **fire events written to the journal — not reminder deliveries** (`PI_WORKFEED_CHECKPOINT_OFF=1` writes fire rows without injecting anything). `responded` = a todo row landed after the fire (the model consumed it — completed, moved, or re-declared); it does not prove the reminded item moved. High `ignored` ⇒ checkpoints fired and were never consumed. High `modify` count ⇒ checkpoints were re-declared often (unstable signals). |
+| `checkpoints: C created, K re-armed, D deactivated; fired F (signal S, turns B, time M), responded R, ignored I` | Checkpoint trigger accounting, from `t:"checkpoint"` rows. A checkpoint is **one-shot**: it fires once per armed period, then pauses until the model re-arms it with a real change to that item. `fired` counts **fire events written to the journal — not reminder deliveries** (`PI_WORKFEED_CHECKPOINT_OFF=1` writes fire rows without injecting anything). The fire split is by trigger: `signal` (the boundary step was reached), `turns` (the turn bound elapsed), `time` (the wall-clock bound elapsed; older logs spell the turn bound `fallback`). `responded` = a todo row landed after the fire; it does not prove the reminded item moved. High `ignored` ⇒ checkpoints fired and were never consumed. High `re-armed` ⇒ fired watches were revived often. |
 | `completions failed to persist: N` | Recording failures (`evidence_failed`), not unsubmitted evidence — never fold them into the neutral count. |
 
 A clean session prints exactly `- none recorded` — the section is never silently absent.
@@ -185,16 +185,21 @@ A clean session prints exactly `- none recorded` — the section is never silent
   `PI_WORKFEED_CHECKPOINT_OFF=1` the lifecycle rows are still written but nothing is
   injected. Never read `fired` as "the model was told F times".
 - A checkpoint is **one-shot per armed period**: it fires once, then pauses until the model
-  re-arms it with a real change (a status move, a completion, or a re-declared checkpoint). So a
-  given item's `fired` count is how many times it tripped and was re-armed, not a repeating nag.
+  re-arms it with a real change to that same item (a status move, a completion, or a
+  re-declared checkpoint). So an item's `fired` count is how many times it tripped and was
+  re-armed, not a repeating nag.
 - `responded` means a todo row landed after the fire — the model consumed the checkpoint event
   (re-armed or moved on); it does not prove the reminded item itself moved. For item-level
   claims, read the JSONL: pair each fire's `itemId` with the todo rows after it.
 - A low fire count with clean per-item shares is the healthy state. A high `ignored` share
   (fired, never consumed) is the signal worth reporting — checkpoints tripped and the model
   neither completed nor re-armed them.
-- `modified` counts checkpoint redeclarations: high values mean the declared signals do
-  not match the work's real steps — advice goes to the signal design, not to the model.
+- The fire split names the source: a high `signal` share means the model's declared boundary
+  steps are firing the checks (design is tracking the real edge); a high `turns`/`time` share
+  means the objective bounds are doing the work — the boundary signal may be mismatched to the
+  task. `re-armed` counts revived watches (`rearm` rows); a high figure against few completions
+  means the model keeps re-setting the watch instead of finishing — the boundary or the task
+  estimate is off, so advice goes to the checkpoint design, not to the model.
 
 ## Procedure
 
@@ -213,7 +218,7 @@ A clean session prints exactly `- none recorded` — the section is never silent
    grep '"t":"todo"'  workfeed-*.jsonl | tail -3
    grep '"t":"prompt"' workfeed-*.jsonl        # split the two input classes by task/settle
     grep '"t":"evidence"' workfeed-*.jsonl
-    grep '"t":"checkpoint"' workfeed-*.jsonl   # lifecycle rows: create/modify/deactivate/fire
+     grep '"t":"checkpoint"' workfeed-*.jsonl   # lifecycle rows: create/modify/rearm/deactivate/fire
     grep '"t":"evidence_failed"' workfeed-*.jsonl
     grep '"pid":' workfeed-*.jsonl | grep -o '"pid":[0-9]*' | sort -u   # writer attribution (wire v3)
    ```
@@ -291,9 +296,10 @@ sort on `ts`. Join sessions by `sid` (the file name) and continue with `task` / 
   done
   ```
 
-  A falling per-session percentage means the model updates the list less often; read it next
-  to the same file's checkpoint line before blaming tooling — high `fired` with a high
-  `fallback` share means checkpoints are firing on the turn counter, not on real progress.
+   A falling per-session percentage means the model updates the list less often; read it next
+   to the same file's checkpoint line before blaming tooling — high `fired` with a high
+   `turns`/`time` share means checkpoints are firing on the counters, not on the model's own
+   declared boundary (`signal`).
 
 - **Where time concentrates across a period** — the digest shows only one session's item table,
   so aggregate the work items from the truth layer when the question spans sessions:

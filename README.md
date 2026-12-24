@@ -274,8 +274,8 @@ OpenTelemetry's GenAI semantic conventions describe model and tool activity as s
 | `PI_WORKFEED_ARGS` | `redacted` (`shape` when `PI_WORKFEED_CONTENT=0`) | tool arguments: `full` \| `redacted` \| `shape` \| `off` |
 | `PI_WORKFEED_OFF` | — | `1` disables the journal |
 | `PI_WORKFEED_TODO_OFF` | — | `1` disables the todo extension |
-| `PI_WORKFEED_CHECKPOINT_ROUNDS` | `3` | default fallback rounds for a checkpoint created without one (1–20) |
-| `PI_WORKFEED_CHECKPOINT_OFF` | — | `1` keeps checkpoints mandatory and their lifecycle rows, but never injects reminders |
+| `PI_WORKFEED_CHECKPOINT_ROUNDS` | `3` | turn bound used only when reconstructing a pre-redesign entry that had no bound (new writes must declare their own; 1–20) |
+| `PI_WORKFEED_CHECKPOINT_OFF` | — | `1` keeps checkpoints mandatory (and their lifecycle rows) but never injects reminders |
 
 ### Versioning
 

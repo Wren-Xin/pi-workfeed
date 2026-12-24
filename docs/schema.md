@@ -330,19 +330,24 @@ that a completion was even attempted.
 
 ### `checkpoint`
 
-New in wire v3 (§14). One row per lifecycle step of a todo item's mandatory checkpoint.
-`create`/`modify` are written when a todo write introduces or changes a checkpoint;
-`deactivate` when the item completes, is cleared or is dropped from a write; `fire` when
-the reminder actually fires. Digest checkpoint metrics read only these rows.
+New in wire v3 (§14). One row per lifecycle step of a todo item's mandatory checkpoint. A
+checkpoint carries two types — a boundary **signal** and at least one **count bound** (`fallback`
+turns and/or `afterMs`) — and a write that omits either type is refused, so on current writes
+`signal` and one bound are always present. `create`/`modify` land when a write introduces or
+changes a checkpoint; `rearm` when a fired (paused) watch is revived by a real change to its own
+item; `deactivate` when the item completes, is cleared or is dropped from a write; `fire` when a
+reminder actually fires. Digest checkpoint metrics read only these rows.
 
 | Field | Type | Req | Notes |
 |---|---|---|---|
-| `op` | string | yes | `create` \| `modify` \| `deactivate` \| `fire` |
+| `op` | string | yes | `create` \| `modify` \| `rearm` \| `deactivate` \| `fire` |
 | `itemId` | integer | opt | work item the checkpoint belongs to |
-| `signal` | object | opt | as declared: `{kind: tool\|command\|pattern, value≤120}`; absent = fallback-only |
-| `fallback` | integer | opt | turn bound without a todo update (1–20) |
-| `trigger` | string | opt | fire rows only: `signal` \| `fallback` |
-| `rounds` | integer | opt | fire rows only: turns without an update at fire time |
+| `signal` | object | opt | boundary type as declared: `{kind: tool\|command\|pattern, value≤120}`; absent only on pre-redesign reconstructed rows |
+| `fallback` | integer | opt | count type: turn bound without a real change (1–20) |
+| `afterMs` | integer | opt | count type: wall-clock bound (ms) without a real change |
+| `trigger` | string | opt | fire rows only: `signal` \| `turns` \| `time` (older logs may spell the turn bound `fallback`) |
+| `rounds` | integer | opt | fire rows only: turns without a real change at fire time |
+| `elapsedMs` | integer | opt | fire rows only: wall-clock ms since the last real response at fire time |
 
 ## 5. Invariants
 
@@ -591,17 +596,20 @@ v1, v2 and v3 lines. Machine contract: `schemas/workfeed-event-v3.schema.json`.
    stays open, and this row is the only trace that a completion was even attempted.
    Before v3 such a failure vanished — the model said "retry" with no evidence at all.
 
-5. **New event `t:"checkpoint"`** (always `v = 3`). Every todo item carries a mandatory
-   checkpoint since v3: `{signal?: {kind, value}, fallback: N}`. The producer watches the
-   in_progress item's signal across pi's own tool events and fires a reminder **once** — when
-   the todo state went N turns without an update (`trigger: "fallback"`) or a signal was seen
-   and the todo still was not updated (`trigger: "signal"`). **A checkpoint is one-shot: after
-   firing it disarms and stays silent until the model responds** — any real change to the item
-   (a status move, a completion, or a re-declared checkpoint) re-arms it with fresh counters.
-   It is a "check whether this work is done" prompt, not a repeated nag; silence does not
-   accumulate reminders. Re-declaring the checkpoint lands as a `modify` row. Every lifecycle
-   step — create, modify, deactivate, fire — lands as a `checkpoint` row, which is what the
-   digest's checkpoint metrics count.
+ 5. **New event `t:"checkpoint"`** (always `v = 3`). Every tracked todo item carries a mandatory
+    checkpoint: a boundary **signal** `{kind, value}` plus at least one **count bound**
+    (`fallback` turns and/or `afterMs` ms). The model declares it — the tool does not default it
+    away: an item that omits either type makes `action=write` **refuse the whole write** (nothing
+    is applied). The producer watches the in_progress item across pi's own tool events and fires a
+    reminder **once** — when the boundary signal is reached (`trigger: "signal"`), the turn bound
+    elapses with no real change (`"turns"`), or the wall-clock bound elapses (`"time"`). **A
+    checkpoint is one-shot: after firing it disarms and stays silent until the model responds.** A
+    real response to that same item — a status move, a completion, or a re-declared checkpoint —
+    re-arms it with fresh counters (an `rearm` row); silence does not accumulate reminders. It is
+    a "check whether this work is done" prompt, not a repeated nag. Changing the checkpoint's
+    signature lands as a `modify` row. Every lifecycle step — create, modify, rearm, deactivate,
+    fire — is a `checkpoint` row, which is what the digest's checkpoint metrics count (its
+    `re-armed` figure is the `rearm` count: how often fired watches were revived).
 
 
 | Field | Req | Meaning |
