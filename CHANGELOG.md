@@ -328,10 +328,8 @@ What ships in this release:
   (no hardware) with a request to report problems. Details in
   [`docs/verification.md`](docs/verification.md).
 - **No CLI, by decision.** The replay/aggregate/digest layer is a library so the data has
-  one consumer surface, the agent's own session. The README lists only the surfaces that
-  exist — pi slash commands and the `rebuildDigest(path)` library call — because a reader
-  who has never seen a `workfeed-digest` CLI does not need a section defending its absence;
-  the argument stays here, where a decision belongs.
+  one consumer surface, the agent's own session. The README lists only what exists — pi
+  slash commands and the `rebuildDigest(path)` library call.
 - **Durations keep their resolution.** The digest used to floor every duration to whole
   seconds, which printed a column of `0s` for fast tool calls — in a digest whose stated job
   is answering "which call was slow". One decimal below ten seconds, milliseconds below one.

@@ -44,7 +44,7 @@ pi session  ──  tasks · turns · tool calls · tokens
 
 The arrows only go one way. The extensions write the log, and the digest is computed from the log by `replay.ts` (parse → aggregate), never accumulated in memory. Nothing feeds the digest back into the log. That is why `rebuildDigest(path)` can rebuild it for a session this process never saw, and why 2 000 calls still count 2 000.
 
-Every line carries four join keys: `v`, `sid`, `task`, `item`. Here is the same call at `start` and at `end`, verbatim from a real session (only the session id is shortened, nothing else edited):
+Every line carries four join keys: `v`, `sid`, `task`, `item`. Here is the same call at `start` and at `end`, verbatim from a real session (only the session id is shortened):
 
 ```json
 {"v":3,"ts":1794306999849,"sid":"<sid>","task":1,"item":1,"pid":4242,"t":"tool","phase":"start","id":"call_00_ET_8lw2J5KaRKaxvp6nfIEi3067","name":"edit","args":{"path":"note.txt"}}
@@ -111,7 +111,7 @@ To stop recording content before the first prompt, set `PI_WORKFEED_CONTENT=0`. 
 
 ## Privacy
 
-The first session after install prints one line: where the log is, that prompt text and tool output are recorded, and the switch that stops it. The policy is visible at the moment it starts applying, not only here.
+The first session after install prints one line: where the log is, that prompt text and tool output are recorded, and the switch that stops it.
 
 What each channel records is a fixed policy. A log is expected to be shared, attached to a bug report, or read by a colleague:
 
@@ -279,7 +279,7 @@ OpenTelemetry's GenAI semantic conventions describe model and tool activity as s
 
 ### Versioning
 
-Wire, package and source versions are independent on purpose, and only the wire one is a contract. The current producer writes `v: 3` (writer pid on v3 lines, turn diagnostics, checkpoint lifecycle rows); v1 and v2 stay frozen and readable, each under its own snapshot test instead of a note in a document. Bump criteria, the release checklist and the rules that keep the three numbers apart are one click in: [`docs/README.md`](https://github.com/Wren-Xin/pi-workfeed/blob/main/docs/README.md) (second entry). The protocol itself and its machine-readable schemas are linked from [How it works](#how-it-works).
+Wire, package and source versions are independent, and only the wire one is a contract. The current producer writes `v: 3` (writer pid on v3 lines, turn diagnostics, checkpoint lifecycle rows); v1 and v2 stay frozen and readable, each under its own snapshot test. Bump criteria, the release checklist and the rules that keep the three numbers apart are one click in: [`docs/README.md`](https://github.com/Wren-Xin/pi-workfeed/blob/main/docs/README.md) (second entry). The protocol itself and its machine-readable schemas are linked from [How it works](#how-it-works).
 
 ## Limitations
 
@@ -307,7 +307,7 @@ The matrix in full. This is the only place the exact versions are written down:
 - Windows 11 (pi 1.10.0, Node 24.22.1): session lifecycle + event path only. Both extensions load, events arrive, the journal and digest are written, `workfeed_todo` is registered and called, one real `bash` call lands with task attribution, and a non-interactive `pi -p` run exits 0. pi 1.8.0–1.9.1 were reviewed from their changelogs, not run: none of their breaking changes (`getShellConfig()` command transport on Windows, `SessionManager.open()` session-dir semantics) touch this package, which does not spawn shells or open sessions itself. Compaction, fork and restart were not re-run on this version.
 - macOS: not verified. This project is limited by resources and has no Apple hardware available, so it was never exercised on macOS. If you run it there and hit a problem, [file an issue](https://github.com/Wren-Xin/pi-workfeed/issues/new/choose); the form asks for pi version, Node version and the `## data quality` block, which is exactly what a report needs to be diagnosable.
 
-On the Node floor: 22.19.0 is pi's own floor (`@earendil-works/pi-coding-agent` declares the same in its `engines`), not a stricter one this package invented. The suites have also come back green on Node 22.12.0; below 22.19 you are outside the version support is stated against, which is not the same as "will not run". The first thing that would break on an older 22.x is the `--experimental-strip-types` flag itself.
+On the Node floor: 22.19.0 is pi's own floor (`@earendil-works/pi-coding-agent` declares the same in its `engines`). The suites have also come back green on Node 22.12.0; below 22.19 you are outside stated support, though the code should still run. The first thing that would break on an older 22.x is the `--experimental-strip-types` flag itself.
 
 Path handling is portable (`os.homedir()` + `path.join`, no separators assumed); the platforms actually checked are listed in the matrix above.
 

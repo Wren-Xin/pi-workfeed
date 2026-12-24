@@ -167,7 +167,7 @@ line is a count from the truth layer — quote it with its source event type:
 | `error turns: E/T (P% of turns) · X wall time` | Failed model turns with their cost. v3 `turn.end.error` carries the diagnostic (class + scrubbed message) — drill into the JSONL for it instead of guessing from durations. |
 | `task overlap: task a ↔ task b X` | Two processes wrote one file; `sum(taskMs)` double-counts the overlap. v3 envelope `pid` attributes each line to its writer. |
 | `model switches: m1 → m2` | v3 `turn.end.provider` + `turn.start.model` make the switch per-turn attributable. |
-| `multiple writers: pids 1, 2` | Same overlap signal, stated from the pid set. |
+| `concurrent writers: pids …` / `writer restarts: pid A→B (gap …)` | v3 `pid` windows: overlapping windows mean two processes wrote one file (`sum(taskMs)` double-counts); a gap between windows is a sequential restart. |
 | `unfinished tool calls: N` | Starts without ends; their time is missing from every total. |
 | `retry storms: bash ×4` | ≥3 consecutive same-name failures — the fix is usually the command, not the model. |
 | `checkpoints: C created, M modified, D deactivated; fired F (signal S, fallback B), responded R, ignored I` | Checkpoint trigger accounting, from `t:"checkpoint"` rows. `fired` counts **fire events written to the journal — not reminder deliveries** (`PI_WORKFEED_CHECKPOINT_OFF=1` writes fire rows without injecting anything). `responded` = at least one todo row (any item) landed after the fire and before the next one; it does not prove the reminded item moved. High `fallback` share + high `ignored` ⇒ the todo discipline is drifting; high `modify` count ⇒ signals were declared badly (unstable checkpoints). |
