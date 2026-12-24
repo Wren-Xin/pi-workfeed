@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.3.2] - 2026-12-24
+
+Fixed (digest truth and tool-error clarity — cluster-three defects from the 12-19 session reports; wire v3 unchanged, all changes are in the derived digest layer or the tool's own runtime messages):
+
+- **The digest claimed a failed turn's cause was not recorded.** The data-quality
+  `error turns` line printed "cause not recorded by the wire (see the JSONL turn rows)",
+  but the v3 `turn.end` rows carry an `error {class, message}` object. The digest now
+  surfaces the last failed turn's cause (`cause: <class>: <message>`) and only falls back
+  to pointing at the turn rows when no cause was captured.
+- **Multiple writers conflated a sequential restart with concurrency.** The anomaly read
+  "multiple writers: pids A, B appended to this file (restart or re-run overlap)" and made
+  the reader guess. The replay now records each writer's first/last timestamp, and the
+  digest says either "writer restarts: pid A→B at <time> (gap <dur>)" when the windows are
+  sequential, or "concurrent writers: pids A, B wrote overlapping windows (do not sum
+  durations)" when they overlap.
+- **"last failures" showed a misleading first line.** For a chained command or a test
+  runner the reason is at the tail, yet the digest printed `out`'s first line, so a run
+  could read `exit 1 · All checks passed!`. It now shows the last non-empty output line.
+- **The todo tool's runtime arg errors now echo what was received.** `action=update` with
+  an empty `updates`, and `action=complete` with no `id`/`ids`, report the offending field
+  and a preview of the received value. (Host-level JSON/schema rejection still happens
+  before the tool runs and is out of the extension's reach — reported separately.)
+
+Test suites: `test/anomalies.test.mjs` extended to pin the cause line, the sequential-restart
+gap, the concurrent-writer split, and the tail-line failure.
+
 ## [0.3.1] - 2026-12-24
 
 Fixed (todo state machine — the defects the 12-19 session reports converged on; wire v3 unchanged):
