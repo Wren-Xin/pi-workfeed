@@ -552,7 +552,7 @@ export default function (pi: ExtensionAPI) {
 				const changes = params.updates ?? [];
 				if (changes.length === 0) {
 					return {
-						content: [{ type: "text", text: "error: update needs a non-empty updates array" }],
+						content: [{ type: "text", text: `error: action=update needs a non-empty updates array — field "updates": [{ id, status, ... }] (received: ${JSON.stringify(params.updates ?? null).slice(0, 80)})` }],
 						details: { action, todos: [...todos], nextId, error: "empty updates" } as TodoDetails,
 					};
 				}
@@ -621,7 +621,7 @@ export default function (pi: ExtensionAPI) {
 				const targetIds: number[] = Array.isArray(params.ids) && params.ids.length ? params.ids : params.id ? [params.id] : [];
 				if (targetIds.length === 0) {
 					return {
-						content: [{ type: "text", text: "error: complete needs an id or a non-empty ids array (from action=list)" }],
+						content: [{ type: "text", text: `error: action=complete needs "id" (number) or "ids" (non-empty array) — run action=list first (received: id=${JSON.stringify(params.id ?? null)}, ids=${JSON.stringify(params.ids ?? null).slice(0, 60)})` }],
 						details: { action, todos: [...todos], nextId, error: "missing id" } as TodoDetails,
 					};
 				}
