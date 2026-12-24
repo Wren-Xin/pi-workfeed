@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { register } from "node:module";
+import { parseLogDetailed } from "../extensions/journal/replay.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ext = join(here, "..", "extensions");
@@ -151,6 +152,24 @@ const jsonl = (() => {
 })();
 check("I-11 checkpoint create rows reached the journal", jsonl.includes('"op":"create"'), true);
 check("I-12 checkpoint deactivate row on retirement", jsonl.includes('"op":"deactivate"'), true);
+
+// ---- recording layer (journal): promises the wire itself must keep ----
+const jlines = jsonl.split("\n").filter(Boolean).map((l) => JSON.parse(l));
+check(
+	"J-1 every line carries the envelope (v/ts/sid/task/t)",
+	jlines.every((l) => Number.isInteger(l.v) && typeof l.ts === "number" && typeof l.sid === "string" && l.sid !== "" && Number.isInteger(l.task) && typeof l.t === "string"),
+	true,
+);
+// v3 added `pid` (writer attribution); v2 evidence lines legitimately predate it and must not be required to carry it.
+check("J-2 every v3 line carries pid", jlines.filter((l) => l.v === 3).every((l) => Number.isInteger(l.pid)), true);
+const evForFid = jlines.filter((l) => l.t === "evidence" && l.item === fid);
+check("J-3 completing with evidence wrote one evidence row for that work item", evForFid.length, 1);
+check("J-4 re-complete appended no second package (evidence idempotent)", jlines.filter((l) => l.t === "evidence").length, evForFid.length);
+// J-5: a torn final line is reported by replay, not dropped — the digest promises "damage never silent".
+// (The evidence_failed path — a completion that could not persist — is forced to a read-only log dir and
+//  covered end-to-end by test/evidence-write.test.mjs; not duplicated here.)
+const torn = parseLogDetailed('{"v":3,"ts":1,"sid":"x","task":0,"t":"session","pid":1,"reason":"startup"}\n{"v":3,"ts":2,"si');
+check("J-5 an interrupted final line is flagged tornTail, not skipped", torn.integrity.tornTail, 2);
 
 console.log(failures === 0 ? "RESULT: PASS" : `RESULT: FAIL (${failures})`);
 process.exit(failures === 0 ? 0 : 1);
