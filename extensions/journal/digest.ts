@@ -25,7 +25,7 @@ export interface TaskStats {
 	aborted: boolean;
 	/** sum of turn.end durMs for this task: where the wall clock actually went */
 	turnMs?: number;
-	/** turn.end rows with outcome=error (the wire records no reason — see the JSONL) */
+	/** turn.end rows with outcome=error; the per-turn cause is on the JSONL turn.end `error` rows */
 	errorTurns?: number;
 	/** wall time spent inside those error turns */
 	errorMs?: number;
@@ -45,8 +45,10 @@ export interface ToolRecord {
 	isError: boolean;
 	exitCode?: number;
 	outBytes?: number;
-	/** first line of the output (content mode only) — one-glance context for failures */
+	/** first line of the output (content mode only) */
 	outFirst?: string;
+	/** last non-empty line of the output (content mode only) — the failure reason usually lives here, not on the first line */
+	outTail?: string;
 }
 
 export interface TodoItem {
@@ -126,6 +128,10 @@ export interface DigestInput {
 	costNote?: string;
 	/** wire v3: writer process ids when more than one process wrote this file */
 	pids?: number[];
+	/** wire v3: per-writer time window, ordered by first activity — separates a sequential restart from concurrent writers */
+	writers?: Array<{ pid: number; first: number; last: number }>;
+	/** last failed turn's cause (from the v3 turn.end error rows); present only when a turn errored */
+	errorCause?: string;
 	/** wire v3 checkpoint lifecycle counts; absent when no checkpoint row exists */
 	checkpoints?: {
 		create: number;
@@ -290,7 +296,7 @@ export function buildDigest(input: DigestInput): string {
 		const errTurns = tasks.reduce((a, t) => a + (t.errorTurns ?? 0), 0);
 		const errMs = tasks.reduce((a, t) => a + (t.errorMs ?? 0), 0);
 		if (errTurns > 0) {
-			lines.push(`- error turns: ${errTurns} · ${fmtDur(errMs)} total · cause not recorded by the wire (see the JSONL turn rows)`);
+			lines.push(`- error turns: ${errTurns} · ${fmtDur(errMs)} total · ${input.errorCause ? `cause: ${clip(input.errorCause, 120)}` : "cause on the JSONL turn.end rows"}`);
 		}
 		if (tasks.length > 0 && (!input.evidence || input.evidence.records.length === 0)) {
 			lines.push("- completion evidence: 0 packages (nothing was submitted; absence is neutral, not a failure)");
@@ -361,8 +367,26 @@ export function buildDigest(input: DigestInput): string {
 		if (input.modelsSeen && input.modelsSeen.length > 1) {
 			anomalyLines.push(`- model switches: ${input.modelsSeen.join(" → ")}`);
 		}
-		if (input.pids && input.pids.length > 1) {
-			anomalyLines.push(`- multiple writers: pids ${input.pids.join(", ")} appended to this file (restart or re-run overlap)`);
+		if (input.writers && input.writers.length > 1) {
+			// Distinguish the two shapes the old single line conflated: pids that ran
+			// one after another (a restart — a gap between windows) vs pids that were
+			// active at the same time (concurrent writers — durations must not be summed).
+			const w = input.writers;
+			let sequential = true;
+			for (let i = 0; i < w.length - 1; i += 1) {
+				if (w[i + 1].first < w[i].last) {
+					sequential = false;
+					break;
+				}
+			}
+			if (sequential) {
+				const parts = w.slice(1).map((b, i) => `pid ${w[i].pid}→${b.pid} at ${new Date(b.first).toISOString().slice(11, 19)}Z (gap ${fmtDur(b.first - w[i].last)})`);
+				anomalyLines.push(`- writer restarts: ${parts.join("; ")}`);
+			} else {
+				anomalyLines.push(`- concurrent writers: pids ${w.map((x) => x.pid).join(", ")} wrote overlapping windows (do not sum durations)`);
+			}
+		} else if (input.pids && input.pids.length > 1) {
+			anomalyLines.push(`- multiple writers: pids ${input.pids.join(", ")} appended to this file`);
 		}
 		if (input.quality && input.quality.unfinished > 0) {
 			anomalyLines.push(`- unfinished tool calls: ${input.quality.unfinished} start line${input.quality.unfinished === 1 ? "" : "s"} without an end`);
@@ -468,8 +492,10 @@ export function buildDigest(input: DigestInput): string {
 		for (const t of failed) {
 			const code = t.exitCode !== undefined ? ` · exit ${t.exitCode}` : "";
 			// A failure with no reason text sends the reader back to the JSONL for the one
-			// thing they need; carry the first line here when the log has it.
-			const why = t.outFirst ? ` · ${clip(t.outFirst, 90)}` : "";
+			// thing they need. Prefer the last output line — for chained commands and test
+			// runners the reason is at the tail, and the first line can read as if it passed.
+			const failLine = t.outTail ?? t.outFirst;
+			const why = failLine ? ` · ${clip(failLine, 90)}` : "";
 			lines.push(`- ${t.name} · task ${t.task}${code}${why} · ${new Date(t.ts).toISOString().slice(11, 19)}Z`);
 		}
 		lines.push("");

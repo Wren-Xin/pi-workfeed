@@ -237,14 +237,31 @@ export function aggregate(
 	// completions that failed to persist. Checkpoint response accounting reads only
 	// these rows (see digest.ts §anomalies).
 	const pids = new Set<number>();
+	// per-writer first/last timestamp, so the digest can tell a sequential restart
+	// (old process ends, new begins later — a gap) from truly concurrent writers
+	// (their time windows overlap). Derived from pid+ts already on every v3 line.
+	const pidRanges = new Map<number, { first: number; last: number }>();
 	const checkpointFires: Array<{ trigger?: string; itemId?: number; ts: number; task?: number }> = [];
 	const checkpointCounts = { create: 0, modify: 0, deactivate: 0, fire: 0 };
 	const todoRowTs: number[] = [];
 	let evidenceFailed = 0;
 	let lastEvidenceFailedReason: string | undefined;
+	// v3 turn.end rows carry an error {class, message}; the digest was wrongly
+	// claiming "cause not recorded by the wire". Keep the last failed turn's cause.
+	let errorCause: string | undefined;
 
 	for (const e of events) {
-		if (typeof e.pid === "number") pids.add(e.pid);
+		if (typeof e.pid === "number") {
+			pids.add(e.pid);
+			if (typeof e.ts === "number") {
+				const r = pidRanges.get(e.pid);
+				if (!r) pidRanges.set(e.pid, { first: e.ts, last: e.ts });
+				else {
+					if (e.ts < r.first) r.first = e.ts;
+					if (e.ts > r.last) r.last = e.ts;
+				}
+			}
+		}
 		switch (e.t) {
 			case "session":
 				if (typeof e.model === "string") model = e.model;
@@ -274,6 +291,8 @@ export function aggregate(
 					if (e.outcome === "error") {
 						p.errorTurns += 1;
 						p.errorMs += typeof e.durMs === "number" ? e.durMs : 0;
+						const ec = (e as { error?: { class?: string; message?: string } }).error;
+						if (ec && typeof ec.message === "string") errorCause = [ec.class, ec.message].filter(Boolean).join(": ");
 					}
 					perTask.set(e.task, p);
 				}
@@ -292,6 +311,14 @@ export function aggregate(
 				if (e.phase !== "end") break;
 				endIds.add(String(e.id ?? ""));
 				const outText = typeof e.out === "string" ? e.out : "";
+				// For a failed command the first line is often not where the reason
+				// lives (chained commands, test summary at the tail) — capture the last
+				// non-empty line too so the digest's "last failures" points at the cause.
+				const outTailLine = outText
+					.split("\n")
+					.map((l) => l.trim())
+					.filter(Boolean)
+					.pop();
 				tools.push({
 					name: String(e.name ?? "?"),
 					task: e.task ?? 0,
@@ -303,6 +330,7 @@ export function aggregate(
 					exitCode: typeof e.exitCode === "number" ? e.exitCode : undefined,
 					outBytes: typeof e.outBytes === "number" ? e.outBytes : undefined,
 					...(outText ? { outFirst: outText.split("\n")[0] } : {}),
+					...(outTailLine ? { outTail: outTailLine } : {}),
 				});
 				break;
 			}
@@ -433,7 +461,15 @@ export function aggregate(
 		tools,
 		todos: [...itemsById.values()],
 		// wire v3 anomaly sources (absent when empty, so "no line" = "nothing happened")
-		...(pids.size > 1 ? { pids: [...pids].sort((a, b) => a - b) } : {}),
+		...(pids.size > 1
+			? {
+					pids: [...pids].sort((a, b) => a - b),
+					writers: [...pidRanges.entries()]
+						.map(([pid, r]) => ({ pid, first: r.first, last: r.last }))
+						.sort((a, b) => a.first - b.first),
+				}
+			: {}),
+		...(errorCause ? { errorCause } : {}),
 		...(checkpointCounts.fire > 0 || checkpointCounts.create > 0
 			? { checkpoints: { ...checkpointCounts, fires: checkpointFires, todoRowTs } }
 			: {}),

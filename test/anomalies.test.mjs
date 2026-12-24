@@ -58,12 +58,41 @@ const busy = parseLogDetailed([
 const busyMd = buildDigest(aggregate(busy.events, {}, busy.integrity));
 
 check("error turns line", busyMd.includes("- error turns: 1/2 (50% of turns) · 30s wall time"), true);
+check("error turns cause surfaces (G①)", busyMd.includes("- error turns: 1 · 30s total · cause: timeout: request timed out"), true);
 check("model switch line", busyMd.includes("- model switches: m1 → m2"), true);
-check("multiple writers line", busyMd.includes("- multiple writers: pids [1, 2]".replace("[", "").replace("]", "") ) ? busyMd.includes("pids 1, 2") : busyMd.includes("pids 1, 2"), true);
+// G②: pids 1 (1000..1400) and 2 (1200..2500) overlap → concurrent writers, not a restart.
+check("overlapping pids = concurrent writers (G②)", busyMd.includes("- concurrent writers: pids 1, 2 wrote overlapping windows (do not sum durations)"), true);
+check("overlapping pids do NOT claim restart (G②)", !busyMd.includes("writer restarts"), true);
 check("unfinished calls line", busyMd.includes("- unfinished tool calls: 1 start line without an end"), true);
 check("retry storm line", busyMd.includes("- retry storms: bash ×4"), true);
 check("checkpoint accounting line", /- checkpoints: 1 created, 0 modified, 0 deactivated; fired 2 \(signal 0, fallback 2\), responded 1, ignored 1/.test(busyMd), true);
 check("evidence_failed line", busyMd.includes("- completions failed to persist: 1 — last: EACCES: log file is read-only"), true);
+
+// ---- 2b. sequential restart: a gap between writer windows, not concurrency (G②) ----
+const restart = parseLogDetailed([
+	line({ ...base, pid: 7, ts: 1000, t: "session", model: "m", provider: "p" }),
+	line({ ...base, pid: 7, ts: 1100, t: "prompt", chars: 5, model: "m" }),
+	line({ ...base, pid: 7, ts: 1200, t: "settle", taskMs: 200, aborted: false, turns: 1, tools: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }),
+	line({ ...base, pid: 8, ts: 9200, t: "session", reason: "resume", model: "m" }),
+	line({ ...base, pid: 8, ts: 9300, t: "prompt", chars: 5, model: "m" }),
+	line({ ...base, pid: 8, ts: 9400, t: "settle", taskMs: 100, aborted: false, turns: 1, tools: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }),
+].join("\n"));
+const restartMd = buildDigest(aggregate(restart.events, {}, restart.integrity));
+check("sequential pids = writer restarts with gap (G②)", /- writer restarts: pid 7→8 at \d\d:\d\d:\d\dZ \(gap 8s\)/.test(restartMd), true);
+check("sequential restart does NOT claim concurrency (G②)", !restartMd.includes("concurrent writers"), true);
+
+// ---- 2c. last-failures shows the tail line, not a misleading first line (G④) ----
+const failing = parseLogDetailed([
+	line({ ...base, ts: 1000, t: "session", model: "m", provider: "p" }),
+	line({ ...base, ts: 1100, t: "prompt", chars: 5, model: "m" }),
+	line({ ...base, ts: 1200, t: "tool", phase: "start", id: "t1", name: "bash" }),
+	line({ ...base, ts: 1300, t: "tool", phase: "end", id: "t1", name: "bash", isError: true, exitCode: 1, out: "All checks passed!\nstep2\nFAILED: could not bind port 8080\n" }),
+	line({ ...base, ts: 1400, t: "settle", taskMs: 400, aborted: false, turns: 1, tools: 1, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }),
+].join("\n"));
+const failingMd = buildDigest(aggregate(failing.events, {}, failing.integrity));
+check("last failures shows the tail line (G④)", failingMd.includes("FAILED: could not bind port 8080"), true);
+check("last failures does NOT lead with the passing first line (G④)", !/last failures[\s\S]*All checks passed/.test(failingMd), true);
+
 
 // ---- 3. response accounting: fire after the last todo row is ignored ----
 const ignoredOnly = parseLogDetailed([
