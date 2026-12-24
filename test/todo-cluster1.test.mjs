@@ -57,7 +57,20 @@ const fire = async (name, event) => { for (const f of handlers.get(name) ?? []) 
 await fire("session_start", { reason: "startup" });
 
 const todo = pi.tools.find((t) => t.name === "workfeed_todo");
-const run = (args) => todo.execute("c", args, undefined, undefined, ctx);
+// 0.4: writes refuse a tracked item with no full checkpoint; this suite is about clustering,
+// so stamp a default onto items that omit one.
+const fillCp = (a) =>
+	a.action !== "write" || !Array.isArray(a.todos)
+		? a
+		: {
+				...a,
+				todos: a.todos.map((t) => {
+					if ((t.status ?? "pending") === "completed") return t;
+					const cp = t.checkpoint || {};
+					return { ...t, checkpoint: { ...(cp.signal ? {} : { signal: { kind: "tool", value: "edit" } }), ...cp, ...(cp.fallback == null && cp.afterMs == null ? { fallback: 3 } : {}) } };
+				}),
+			};
+const run = (args) => todo.execute("c", fillCp(args), undefined, undefined, ctx);
 const statusOf = (res, id) => res.details.todos.find((t) => t.id === id)?.status;
 
 // ---- A: auto-advance after completing the last in_progress item ----

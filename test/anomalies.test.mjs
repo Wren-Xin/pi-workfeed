@@ -46,11 +46,13 @@ const busy = parseLogDetailed([
 	line({ ...base, pid: 2, ts: 1700, t: "tool", phase: "end", id: "b2", name: "bash", isError: true }),
 	line({ ...base, pid: 2, ts: 1800, t: "tool", phase: "end", id: "b3", name: "bash", isError: true }),
 	line({ ...base, pid: 2, ts: 1900, t: "tool", phase: "end", id: "b4", name: "bash", isError: true }),
-	// checkpoint lifecycle: create → fire → todo row (responded) → fire (ignored)
+	// checkpoint lifecycle: create → fire → todo row (responded) + rearm → fire (ignored)
+	// the old "fallback" trigger spelling still rolls up under "turns" (backward compatible).
 	line({ ...base, pid: 2, ts: 2000, t: "checkpoint", op: "create", itemId: 1, signal: { kind: "tool", value: "edit" }, fallback: 3 }),
 	line({ ...base, pid: 2, ts: 2100, t: "checkpoint", op: "fire", itemId: 1, trigger: "fallback", rounds: 3 }),
 	line({ ...base, pid: 2, ts: 2200, t: "todo", items: [{ id: 1, status: "in_progress", elapsedMs: 0 }] }),
-	line({ ...base, pid: 2, ts: 2300, t: "checkpoint", op: "fire", itemId: 1, trigger: "fallback", rounds: 3 }),
+	line({ ...base, pid: 2, ts: 2250, t: "checkpoint", op: "rearm", itemId: 1, signal: { kind: "tool", value: "edit" }, fallback: 3 }),
+	line({ ...base, pid: 2, ts: 2300, t: "checkpoint", op: "fire", itemId: 1, trigger: "turns", rounds: 3 }),
 	// a completion that failed to persist
 	line({ ...base, pid: 2, ts: 2400, t: "evidence_failed", item: 1, reason: "EACCES: log file is read-only" }),
 	line({ ...base, pid: 2, ts: 2500, t: "settle", taskMs: 1500, aborted: false, turns: 2, tools: 4, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }),
@@ -65,7 +67,7 @@ check("overlapping pids = concurrent writers (G②)", busyMd.includes("- concurr
 check("overlapping pids do NOT claim restart (G②)", !busyMd.includes("writer restarts"), true);
 check("unfinished calls line", busyMd.includes("- unfinished tool calls: 1 start line without an end"), true);
 check("retry storm line", busyMd.includes("- retry storms: bash ×4"), true);
-check("checkpoint accounting line", /- checkpoints: 1 created, 0 modified, 0 deactivated; fired 2 \(signal 0, fallback 2\), responded 1, ignored 1/.test(busyMd), true);
+check("checkpoint accounting line", /- checkpoints: 1 created, 1 re-armed, 0 deactivated; fired 2 \(signal 0, turns 2\), responded 1, ignored 1/.test(busyMd), true);
 check("evidence_failed line", busyMd.includes("- completions failed to persist: 1 — last: EACCES: log file is read-only"), true);
 
 // ---- 2b. sequential restart: a gap between writer windows, not concurrency (G②) ----
@@ -125,7 +127,7 @@ const ignoredOnly = parseLogDetailed([
 	line({ ...base, ts: 1300, t: "checkpoint", op: "fire", itemId: 1, trigger: "fallback", rounds: 3 }),
 ].join("\n"));
 const ignoredMd = buildDigest(aggregate(ignoredOnly.events, {}, ignoredOnly.integrity));
-check("fire with no later todo row is ignored", ignoredMd.includes("fired 1 (signal 0, fallback 1), responded 0, ignored 1"), true);
+check("fire with no later todo row is ignored", ignoredMd.includes("fired 1 (signal 0, turns 1), responded 0, ignored 1"), true);
 
 console.log(failures === 0 ? "RESULT: PASS" : `RESULT: FAIL (${failures})`);
 process.exit(failures === 0 ? 0 : 1);

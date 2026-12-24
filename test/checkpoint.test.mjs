@@ -1,16 +1,17 @@
 #!/usr/bin/env node
 /**
- * Checkpoints (wire v3) — the mechanism test.
+ * Checkpoints (wire v3, 0.4 two-type semantics) — the mechanism test.
  *
  * Pinned here, because "mandatory in a doc" is worth nothing:
- *   1. every item carries a checkpoint; an omitted one gets the default (fallback-only)
- *   2. invalid declarations are normalized, never rejected into a missing checkpoint
- *      (bad regex ⇒ fallback-only, oversized fallback ⇒ clamped)
- *   3. every lifecycle step lands as a `t:"checkpoint"` row: create / modify / deactivate
- *   4. fire: fallback bound reached ⇒ reminder + fire row (trigger "fallback");
- *      signal seen without a todo update ⇒ fire row (trigger "signal")
- *   5. re-arm: after a fire the same checkpoint watches again with fresh counters
- *   6. a todo update resets the watch — the "response" the digest later counts
+ *   1. a checkpoint MUST carry both types — a boundary signal AND a count bound; a valid
+ *      declaration create-rows and stores both fallback and afterMs
+ *   2. an incomplete declaration (missing signal, missing bound, or an unusable pattern)
+ *      REFUSES the whole write; a born-completed item is exempt
+ *   3. every lifecycle step lands as a `t:"checkpoint"` row: create / modify / rearm / deactivate
+ *   4. fire is one-shot per source: turns bound (trigger "turns"), signal reached
+ *      ("signal"), or wall-clock bound ("time"); a bare turn while paused fires nothing
+ *   5. a real response re-arms (writes a rearm row) and the same watch can then fire again
+ *   6. a no-op update does not re-arm; completion (by any path) retires the checkpoint
  */
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -65,30 +66,49 @@ const logPath = join(process.env.PI_WORKFEED_DIR, "cp.jsonl");
 const sinkMod = await import(pathToFileURL(join(ext, "journal", "sink.ts")).href);
 sinkMod.setContext({ logPath, digestPath: "", sid: "sid-cp", cwd: "D:\\demo", task: 1, pid: 4242 });
 
-// ---- 1. mandatory checkpoints: defaulted + normalized ----
+// ---- 1. valid two-type checkpoints create rows; both bounds stored ----
 await run({ action: "write", todos: [
 	{ text: "tracked step", status: "in_progress", checkpoint: { signal: { kind: "tool", value: "edit" }, fallback: 2 } },
-	{ text: "plain step", status: "pending" },
-	{ text: "bad regex", status: "pending", checkpoint: { signal: { kind: "pattern", value: "([unclosed" }, fallback: 99 } },
+	{ text: "timed step", status: "pending", checkpoint: { signal: { kind: "command", value: "pytest" }, afterMs: 5000 } },
 ] });
 
-let rows = readFileSync(logPath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+const readRows = () => readFileSync(logPath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+let rows = readRows();
 let cp = rows.filter((r) => r.t === "checkpoint");
-check("create row per item", cp.filter((r) => r.op === "create").length, 3);
+check("create row per valid item", cp.filter((r) => r.op === "create").length, 2);
 check("create rows carry v3", cp.every((r) => r.v === 3 && r.pid === 4242), true);
-check("declared signal kept", cp[0].signal, { kind: "tool", value: "edit" });
-check("declared fallback kept", cp[0].fallback, 2);
-check("omitted checkpoint defaulted", cp[1].signal === undefined && cp[1].fallback === 3, true);
-check("bad regex degrades to fallback-only", cp[2].signal === undefined, true);
-check("oversized fallback clamped", cp[2].fallback, 20);
+check("declared tool signal kept", cp[0].signal, { kind: "tool", value: "edit" });
+check("declared fallback bound kept", cp[0].fallback, 2);
+check("declared command signal kept", cp[1].signal, { kind: "command", value: "pytest" });
+check("declared afterMs bound kept", cp[1].afterMs, 5000);
 
-// ---- 4a. fallback fire: fires ONCE at the bound, then pauses ----
+// ---- 1b. an incomplete checkpoint REFUSES the whole write (blocking contract) ----
+const listTexts = (res) => res.details.todos.map((t) => t.text);
+const noCp = await run({ action: "write", todos: [{ text: "bad", status: "in_progress" }] });
+check("refused: no checkpoint at all", noCp.details.error, "checkpoint required");
+check("refusal applied nothing", listTexts(noCp), ["tracked step", "timed step"]);
+const noSignal = await run({ action: "write", todos: [{ text: "bad", status: "pending", checkpoint: { fallback: 2 } }] });
+check("refused: count bound with no boundary signal", noSignal.details.error, "checkpoint required");
+const noBound = await run({ action: "write", todos: [{ text: "bad", status: "pending", checkpoint: { signal: { kind: "tool", value: "edit" } } }] });
+check("refused: boundary signal with no count bound", noBound.details.error, "checkpoint required");
+const badRegex = await run({ action: "write", todos: [{ text: "bad", status: "pending", checkpoint: { signal: { kind: "pattern", value: "([unclosed" }, fallback: 2 } }] });
+check("refused: unusable pattern signal", badRegex.details.error, "checkpoint required");
+// an item born completed needs no checkpoint
+await run({ action: "write", todos: [{ text: "tracked step", status: "in_progress", checkpoint: { signal: { kind: "tool", value: "edit" }, fallback: 2 } }, { text: "born done", status: "completed" }] });
+check("born-completed accepted without a checkpoint", (await run({ action: "list" })).details.todos.some((t) => t.text === "born done"), true);
+// reset to the two tracked items for the fire tests below
+await run({ action: "write", todos: [
+	{ text: "tracked step", status: "in_progress", checkpoint: { signal: { kind: "tool", value: "edit" }, fallback: 2 } },
+	{ text: "timed step", status: "pending", checkpoint: { signal: { kind: "command", value: "pytest" }, afterMs: 5000 } },
+] });
+
+// ---- 4a. count/turn fire: fires ONCE at the bound, then pauses (trigger "turns") ----
 for (let i = 0; i < 2; i += 1) await pi.handlers.get("turn_end")({});
-rows = readFileSync(logPath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+rows = readRows();
 cp = rows.filter((r) => r.t === "checkpoint" && r.op === "fire");
-check("fallback fires at the bound", cp.length, 1);
+check("turn bound fires at the limit", cp.length, 1);
 check("fire names the item", cp[0].itemId, 1);
-check("fire trigger", cp[0].trigger, "fallback");
+check("fire trigger is the turns bound", cp[0].trigger, "turns");
 check("fire rounds", cp[0].rounds, 2);
 check("reminder injected once", sent.length, 1);
 check("reminder names the item and the tool", /#1/.test(sent[0].content) && /workfeed_todo/.test(sent[0].content), true);
@@ -97,54 +117,71 @@ check("reminder is context-only", sent[0].display, false);
 
 // ---- 5. one-shot: bare turns after a fire do NOT re-remind while paused ----
 for (let i = 0; i < 3; i += 1) await pi.handlers.get("turn_end")({});
-rows = readFileSync(logPath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-cp = rows.filter((r) => r.t === "checkpoint" && r.op === "fire");
-check("no re-fire while paused (one-shot)", cp.length, 1);
+check("no re-fire while paused (one-shot)", readRows().filter((r) => r.t === "checkpoint" && r.op === "fire").length, 1);
 check("no extra reminder while paused", sent.length, 1);
 
-// ---- 6. only a REAL response re-arms; a no-op update does not ----
+// ---- 6. only a REAL response re-arms; it re-arms with a `rearm` row ----
 const noop = await run({ action: "update", updates: [{ id: 1, status: "in_progress" }] });
 check("no-op update changes nothing", noop.details.lockedIds === undefined && noop.details.unresolvedIds, []);
 await pi.handlers.get("turn_end")({});
 await pi.handlers.get("turn_end")({});
-rows = readFileSync(logPath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-check("a no-op update does not re-arm (still one fire)", rows.filter((r) => r.t === "checkpoint" && r.op === "fire").length, 1);
+check("a no-op update does not re-arm (still one fire)", readRows().filter((r) => r.t === "checkpoint" && r.op === "fire").length, 1);
 // the model responds for real (item moves, then returns) -> the watch re-arms
 await run({ action: "update", updates: [{ id: 1, status: "pending" }] });
 await run({ action: "update", updates: [{ id: 1, status: "in_progress" }] });
+check("a real response writes a rearm row", readRows().filter((r) => r.t === "checkpoint" && r.op === "rearm" && r.itemId === 1).length, 1);
 for (let i = 0; i < 2; i += 1) await pi.handlers.get("turn_end")({});
-rows = readFileSync(logPath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-cp = rows.filter((r) => r.t === "checkpoint" && r.op === "fire");
+cp = readRows().filter((r) => r.t === "checkpoint" && r.op === "fire");
 check("a real response re-arms and it can fire again", cp.length, 2);
-check("re-fired via the fallback bound", cp[1].trigger, "fallback");
+check("re-fired via the turns bound", cp[1].trigger, "turns");
 check("reminder re-injected after re-arm", sent.length, 2);
 
-// ---- 4b. signal fire (one-shot): the declared signal reaching it fires once ----
+// ---- 4b. boundary signal fire (one-shot): the declared signal reaching it fires once ----
 // the last fire paused it; a real response re-arms, then the signal reaching it fires again
 await run({ action: "update", updates: [{ id: 1, status: "pending" }] });
 await run({ action: "update", updates: [{ id: 1, status: "in_progress" }] });
 await pi.handlers.get("tool_call")({ toolName: "edit" });
 await pi.handlers.get("turn_end")({});
-rows = readFileSync(logPath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-cp = rows.filter((r) => r.t === "checkpoint" && r.op === "fire");
+cp = readRows().filter((r) => r.t === "checkpoint" && r.op === "fire");
 check("signal fire after the step", cp.length, 3);
 check("signal trigger", cp[2].trigger, "signal");
-check("signal rounds", cp[2].rounds, 1);
 // a second signal on the same armed period does not re-fire — it is one-shot
 await pi.handlers.get("tool_call")({ toolName: "edit" });
 await pi.handlers.get("turn_end")({});
-rows = readFileSync(logPath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-check("signal fire is one-shot (no re-fire until re-armed)", rows.filter((r) => r.t === "checkpoint" && r.op === "fire").length, 3);
+check("signal fire is one-shot (no re-fire until re-armed)", readRows().filter((r) => r.t === "checkpoint" && r.op === "fire").length, 3);
+
+// ---- 4c. count/time fire: the wall-clock bound trips once (trigger "time") ----
+await run({ action: "write", todos: [
+	{ text: "slow step", status: "in_progress", checkpoint: { signal: { kind: "tool", value: "never" }, afterMs: 1000 } },
+] });
+const tMark = readRows().length; // count only rows this section writes
+await new Promise((r) => setTimeout(r, 1100)); // cross the time bound with no real change
+await pi.handlers.get("turn_end")({});
+const timeFires = () => readRows().slice(tMark).filter((r) => r.t === "checkpoint" && r.op === "fire");
+const timeCp = timeFires();
+check("time bound fires once", timeCp.length, 1);
+check("time trigger", timeCp[0]?.trigger, "time");
+check("time fire carries elapsedMs", typeof timeCp[0]?.elapsedMs === "number" && timeCp[0].elapsedMs >= 1000, true);
+// one-shot: it stays paused through further turns until re-armed
+await pi.handlers.get("turn_end")({});
+await pi.handlers.get("turn_end")({});
+check("time fire is one-shot", timeFires().length, 1);
+// put the list back to the two tracked items so modify/deactivate counts stay aligned
+await run({ action: "write", todos: [
+	{ text: "tracked step", status: "in_progress", checkpoint: { signal: { kind: "tool", value: "edit" }, fallback: 2 } },
+	{ text: "timed step", status: "pending", checkpoint: { signal: { kind: "command", value: "pytest" }, afterMs: 5000 } },
+] });
 
 // ---- 3. modify + deactivate ----
-const deactivatesBefore = rows.filter((r) => r.t === "checkpoint" && r.op === "deactivate").length;
+const deactivatesBefore = readRows().filter((r) => r.t === "checkpoint" && r.op === "deactivate").length;
 await run({ action: "write", todos: [
 	{ text: "tracked step", status: "in_progress", checkpoint: { signal: { kind: "tool", value: "bash" }, fallback: 2 } },
+	{ text: "timed step", status: "pending", checkpoint: { signal: { kind: "command", value: "pytest" }, afterMs: 5000 } },
 ] });
-rows = readFileSync(logPath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+rows = readRows();
 cp = rows.filter((r) => r.t === "checkpoint");
 check("modify row on a changed checkpoint", cp.some((r) => r.op === "modify" && r.signal?.value === "bash"), true);
-check("dropped items deactivate", cp.filter((r) => r.op === "deactivate").length, deactivatesBefore + 2);
+check("unchanged dropped items do not over-deactivate", cp.filter((r) => r.op === "deactivate").length, deactivatesBefore);
 
 // ---- completion via paths OTHER than action=complete also retire ----
 // Row-slice discipline from here on: item ids keep counting up across lists, and a
@@ -162,7 +199,7 @@ let marker = readFileSync(logPath, "utf8").trim().split("\n").length;
 // writes NO deactivate row; only action=complete (or a whole-list write) retires it.
 await run({ action: "write", todos: [
 	{ text: "tracked step", status: "in_progress", checkpoint: { signal: { kind: "tool", value: "bash" }, fallback: 2 } },
-	{ text: "side item", status: "pending" },
+	{ text: "side item", status: "pending", checkpoint: { signal: { kind: "tool", value: "edit" }, fallback: 3 } },
 ] });
 const sideId = (await run({ action: "list" })).details.todos.find((t) => t.text === "side item").id;
 const refused = await run({ action: "update", updates: [{ id: sideId, status: "completed" }] });

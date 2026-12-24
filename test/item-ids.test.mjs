@@ -41,7 +41,20 @@ const todoMod = await import(pathToFileURL(join(ext, "todo", "index.ts")).href);
 todoMod.default(pi);
 await pi.handlers.get("session_start")({ reason: "startup" }, ctx);
 
-const run = (args) => pi.tools[0].execute("c", args, undefined, undefined, ctx);
+// 0.4: writes refuse a tracked item with no full checkpoint; this suite is about ids, so
+// stamp a default onto items that omit one.
+const fillCp = (a) =>
+	a.action !== "write" || !Array.isArray(a.todos)
+		? a
+		: {
+				...a,
+				todos: a.todos.map((t) => {
+					if ((t.status ?? "pending") === "completed") return t;
+					const cp = t.checkpoint || {};
+					return { ...t, checkpoint: { ...(cp.signal ? {} : { signal: { kind: "tool", value: "edit" } }), ...cp, ...(cp.fallback == null && cp.afterMs == null ? { fallback: 3 } : {}) } };
+				}),
+			};
+const run = (args) => pi.tools[0].execute("c", fillCp(args), undefined, undefined, ctx);
 await run({ action: "write", todos: [{ text: "first list item", status: "in_progress" }] });
 const first = pi.entries.at(-1).d;
 await run({ action: "clear" });

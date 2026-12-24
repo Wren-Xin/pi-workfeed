@@ -78,7 +78,21 @@ const fire = async (name, event) => {
 await fire("session_start", { reason: "startup" });
 
 const todo = pi.tools.find((t) => t.name === "workfeed_todo");
-const run = (args) => todo.execute("c", args, undefined, undefined, ctx);
+// 0.4: action=write refuses a tracked item that lacks a full checkpoint. Most matrix rows are
+// about other guarantees, so stamp a default checkpoint onto items that omit one. Rows that
+// exercise checkpoints on purpose (I-13..I-16) declare their own; the stamp only fills gaps.
+const fillCp = (a) =>
+	a.action !== "write" || !Array.isArray(a.todos)
+		? a
+		: {
+				...a,
+				todos: a.todos.map((t) => {
+					if ((t.status ?? "pending") === "completed") return t;
+					const cp = t.checkpoint || {};
+					return { ...t, checkpoint: { ...(cp.signal ? {} : { signal: { kind: "tool", value: "edit" } }), ...cp, ...(cp.fallback == null && cp.afterMs == null ? { fallback: 3 } : {}) } };
+				}),
+			};
+const run = (args) => todo.execute("c", fillCp(args), undefined, undefined, ctx);
 const statusOf = (res, id) => res.details.todos.find((t) => t.id === id)?.status;
 const idOf = (res, text) => res.details.todos.find((t) => t.text === text)?.id;
 const reset = async () => run({ action: "clear" });
@@ -206,6 +220,38 @@ await run({ action: "update", updates: [{ id: nA, status: "pending" }] });
 await run({ action: "update", updates: [{ id: nA, status: "in_progress" }] });
 for (let i = 0; i < 2; i += 1) await fire("turn_end", {}); // nA re-arms and fires again; nB does not
 check("I-14 touching nA revives only nA (nB stays paused) [Narrow A]", countFires() - f0, 3);
+
+// I-15 (0.4 blocking contract): a tracked item without a FULL checkpoint (a boundary signal
+// AND a count bound) REFUSES the whole write — nothing is applied, and the previous list
+// survives intact. This is the promise the redesigned description makes: the model owns the
+// boundary/time decision, so a defaulted/incomplete checkpoint is rejected, not silently filled.
+await reset();
+r = await run({ action: "write", todos: [{ text: "keep", status: "pending" }] });
+const keepId = idOf(r, "keep");
+// call the tool DIRECTLY (bypass the matrix fillCp stamp) to send the incomplete declaration
+const noSignal = await todo.execute("c", { action: "write", todos: [{ text: "bad", status: "in_progress", checkpoint: { fallback: 2 } }] }, undefined, undefined, ctx);
+check("I-15 a count bound with no boundary signal is refused", noSignal.details.error, "checkpoint required");
+check("I-15 refusal writes nothing (old list intact)", noSignal.details.todos.map((t) => t.text), ["keep"]);
+const noBound = await todo.execute("c", { action: "write", todos: [{ text: "bad", status: "in_progress", checkpoint: { signal: { kind: "tool", value: "edit" } } }] }, undefined, undefined, ctx);
+check("I-15 a boundary signal with no count bound is refused", noBound.details.error, "checkpoint required");
+// a full two-type checkpoint is accepted
+const ok = await todo.execute("c", { action: "write", todos: [{ text: "good", status: "in_progress", checkpoint: { signal: { kind: "tool", value: "edit" }, fallback: 2 } }] }, undefined, undefined, ctx);
+check("I-15 a full checkpoint (signal + turns) is accepted", ok.details.todos.some((t) => t.text === "good"), true);
+check("I-15 accepted list is the new one", ok.details.todos.map((t) => t.text), ["good"]);
+
+// I-16 (0.4): a paused checkpoint that the model revives with a real change writes a `rearm`
+// row — the digest's re-armed count is anchored on this row, so the promise "re-declares are
+// counted" is enforced against the real journal, not only in prose.
+await reset();
+r = await run({ action: "write", todos: [{ text: "rearm", status: "in_progress", checkpoint: { signal: { kind: "tool", value: "edit" }, fallback: 1 } }] });
+const rearmId = idOf(r, "rearm");
+for (let i = 0; i < 1; i += 1) await fire("turn_end", {}); // turn bound -> fire, then pause
+await run({ action: "update", updates: [{ id: rearmId, status: "pending" }] });
+await run({ action: "update", updates: [{ id: rearmId, status: "in_progress" }] }); // a real response -> re-arm
+const rearms = readdirSync(logRoot)
+	.flatMap((d) => readdirSync(join(logRoot, d)).filter((f) => f.endsWith(".jsonl")).flatMap((f) => readFileSync(join(logRoot, d, f), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l))))
+	.filter((l) => l.t === "checkpoint" && l.op === "rearm" && l.itemId === rearmId).length;
+check("I-16 reviving a fired checkpoint writes a rearm row", rearms >= 1, true);
 
 console.log(failures === 0 ? "RESULT: PASS" : `RESULT: FAIL (${failures})`);
 process.exit(failures === 0 ? 0 : 1);

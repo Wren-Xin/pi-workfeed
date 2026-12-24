@@ -48,6 +48,8 @@
 				"t"
 			],
 			"properties": [
+				"afterMs",
+				"elapsedMs",
 				"fallback",
 				"itemId",
 				"op",

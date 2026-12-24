@@ -205,11 +205,11 @@
     {
       "properties": {
         "t": { "const": "checkpoint" },
-        "op": { "enum": ["create", "modify", "deactivate", "fire"], "description": "lifecycle step; one row per step — create/modify on the todo write, deactivate on complete/clear/drop, fire on reminder" },
+        "op": { "enum": ["create", "modify", "rearm", "deactivate", "fire"], "description": "lifecycle step; one row per step — create/modify on the todo write, rearm when a fired watch is revived by a real change to its item, deactivate on complete/clear/drop, fire on reminder" },
         "itemId": { "type": "integer", "minimum": 1, "description": "work item the checkpoint belongs to" },
         "signal": {
           "type": "object",
-          "description": "progress signal as declared; absent = fallback-only",
+          "description": "boundary signal as declared (tool name / command substring / output regex); absent only on pre-redesign rows",
           "required": ["kind", "value"],
           "properties": {
             "kind": { "enum": ["tool", "command", "pattern"] },
@@ -217,9 +217,11 @@
           },
           "additionalProperties": false
         },
-        "fallback": { "type": "integer", "minimum": 1, "maximum": 20, "description": "turn bound without a todo update" },
-        "trigger": { "enum": ["signal", "fallback"], "description": "fire rows only: which bound tripped" },
-        "rounds": { "type": "integer", "minimum": 0, "description": "fire rows only: turns without an update at fire time" }
+        "fallback": { "type": "integer", "minimum": 1, "maximum": 20, "description": "count type: turn bound without a real change" },
+        "afterMs": { "type": "integer", "minimum": 1000, "maximum": 7200000, "description": "count type: wall-clock bound (ms) without a real change" },
+        "trigger": { "enum": ["signal", "turns", "time", "fallback"], "description": "fire rows only: which source tripped (fallback is the pre-redesign spelling of turns)" },
+        "rounds": { "type": "integer", "minimum": 0, "description": "fire rows only: turns without a real change at fire time" },
+        "elapsedMs": { "type": "integer", "minimum": 0, "description": "fire rows only: wall-clock ms since the last real response at fire time" }
       },
       "required": ["t", "op"]
     },

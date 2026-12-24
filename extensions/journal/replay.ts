@@ -242,7 +242,7 @@ export function aggregate(
 	// (their time windows overlap). Derived from pid+ts already on every v3 line.
 	const pidRanges = new Map<number, { first: number; last: number }>();
 	const checkpointFires: Array<{ trigger?: string; itemId?: number; ts: number; task?: number }> = [];
-	const checkpointCounts = { create: 0, modify: 0, deactivate: 0, fire: 0 };
+	const checkpointCounts = { create: 0, modify: 0, deactivate: 0, fire: 0, rearm: 0 };
 	const todoRowTs: number[] = [];
 	let evidenceFailed = 0;
 	let lastEvidenceFailedReason: string | undefined;

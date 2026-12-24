@@ -55,7 +55,20 @@ await pi.handlers.get("session_start")({ reason: "startup" }, ctx);
 const sinkMod = await import(pathToFileURL(join(ext, "journal", "sink.ts")).href);
 sinkMod.setContext({ logPath: join(process.env.PI_WORKFEED_DIR, "upd.jsonl"), digestPath: "", sid: "sid-update", cwd: "D:\\demo", task: 1, pid: 1 });
 
-const run = (args) => pi.tools[0].execute("c", args, undefined, undefined, ctx);
+// 0.4: writes refuse a tracked item with no full checkpoint; this suite is about updates, so
+// stamp a default onto items that omit one.
+const fillCp = (a) =>
+	a.action !== "write" || !Array.isArray(a.todos)
+		? a
+		: {
+				...a,
+				todos: a.todos.map((t) => {
+					if ((t.status ?? "pending") === "completed") return t;
+					const cp = t.checkpoint || {};
+					return { ...t, checkpoint: { ...(cp.signal ? {} : { signal: { kind: "tool", value: "edit" } }), ...cp, ...(cp.fallback == null && cp.afterMs == null ? { fallback: 3 } : {}) } };
+				}),
+			};
+const run = (args) => pi.tools[0].execute("c", fillCp(args), undefined, undefined, ctx);
 
 await run({ action: "write", todos: [
 	{ text: "step one", status: "in_progress" },

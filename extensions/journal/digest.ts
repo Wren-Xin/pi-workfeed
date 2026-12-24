@@ -144,6 +144,8 @@ export interface DigestInput {
 		modify: number;
 		deactivate: number;
 		fire: number;
+		/** 0.4: times a paused (already-fired) watch was re-armed by a real response */
+		rearm: number;
 		fires: Array<{ trigger?: string; itemId?: number; ts: number; task?: number }>;
 		/** timestamps of every todo row, for fire→update response accounting */
 		todoRowTs: number[];
@@ -411,7 +413,10 @@ export function buildDigest(input: DigestInput): string {
 			const fires = c.fires.slice().sort((a, b) => a.ts - b.ts);
 			const byTrigger = (t: string) => fires.filter((f) => f.trigger === t).length;
 			const sig = byTrigger("signal");
-			const fb = byTrigger("fallback");
+			// 0.4: the turn trigger was renamed "fallback"→"turns"; count either spelling so a
+			// digest over an older log still reports it, and a newer one reports "turns".
+			const turns = byTrigger("turns") + byTrigger("fallback");
+			const time = byTrigger("time");
 			// Response accounting: a fire "responded" when at least one todo row landed
 			// after it and before the next fire (or the end of the log). Fires and todo
 			// rows are both truth-layer facts; nothing here is judged, only counted.
@@ -421,8 +426,9 @@ export function buildDigest(input: DigestInput): string {
 				if (c.todoRowTs.some((ts) => ts > fires[i].ts && ts < nextFireTs)) responded += 1;
 			}
 			const ignored = c.fire - responded;
+			const trig = sig + turns + time > 0 ? ` (signal ${sig}, turns ${turns}${time > 0 ? `, time ${time}` : ""})` : "";
 			anomalyLines.push(
-				`- checkpoints: ${c.create} created, ${c.modify} modified, ${c.deactivate} deactivated; fired ${c.fire}${sig + fb > 0 ? ` (signal ${sig}, fallback ${fb})` : ""}, responded ${responded}, ignored ${ignored}`,
+				`- checkpoints: ${c.create} created, ${c.rearm} re-armed, ${c.deactivate} deactivated; fired ${c.fire}${trig}, responded ${responded}, ignored ${ignored}`,
 			);
 		}
 		if (input.evidenceFailed) {

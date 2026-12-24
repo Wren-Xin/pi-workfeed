@@ -31,6 +31,8 @@ const suites = [
 	{ file: "todo-complete.test.mjs" },
 	{ file: "todo-cluster1.test.mjs" },
 	{ file: "invariants-matrix.test.mjs" },
+	{ file: "checkpoint.test.mjs" },
+	{ file: "anomalies.test.mjs" },
 	{ file: "sink-isolated-graphs.test.mjs" },
 	{ file: "tool-end-structured.test.mjs" },
 	{ file: "args-redact.test.mjs" },
