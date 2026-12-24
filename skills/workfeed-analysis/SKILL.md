@@ -174,7 +174,7 @@ line is a count from the truth layer — quote it with its source event type:
 | `concurrent writers: pids …` / `writer restarts: pid A→B (gap …)` | v3 `pid` windows: overlapping windows mean two processes wrote one file (`sum(taskMs)` double-counts); a gap between windows is a sequential restart. |
 | `unfinished tool calls: N` | Starts without ends; their time is missing from every total. |
 | `retry storms: bash ×4` | ≥3 consecutive same-name failures — the fix is usually the command, not the model. |
-| `checkpoints: C created, M modified, D deactivated; fired F (signal S, fallback B), responded R, ignored I` | Checkpoint trigger accounting, from `t:"checkpoint"` rows. `fired` counts **fire events written to the journal — not reminder deliveries** (`PI_WORKFEED_CHECKPOINT_OFF=1` writes fire rows without injecting anything). `responded` = at least one todo row (any item) landed after the fire and before the next one; it does not prove the reminded item moved. High `fallback` share + high `ignored` ⇒ the todo discipline is drifting; high `modify` count ⇒ signals were declared badly (unstable checkpoints). |
+| `checkpoints: C created, M modified, D deactivated; fired F (signal S, fallback B), responded R, ignored I` | Checkpoint trigger accounting, from `t:"checkpoint"` rows. A checkpoint is **one-shot**: it fires once per armed period, then pauses until the model re-arms it with a real change. `fired` counts **fire events written to the journal — not reminder deliveries** (`PI_WORKFEED_CHECKPOINT_OFF=1` writes fire rows without injecting anything). `responded` = a todo row landed after the fire (the model consumed it — completed, moved, or re-declared); it does not prove the reminded item moved. High `ignored` ⇒ checkpoints fired and were never consumed. High `modify` count ⇒ checkpoints were re-declared often (unstable signals). |
 | `completions failed to persist: N` | Recording failures (`evidence_failed`), not unsubmitted evidence — never fold them into the neutral count. |
 
 A clean session prints exactly `- none recorded` — the section is never silently absent.
@@ -184,12 +184,15 @@ A clean session prints exactly `- none recorded` — the section is never silent
 - `fired` counts **fire events in the journal, not reminder injections**: with
   `PI_WORKFEED_CHECKPOINT_OFF=1` the lifecycle rows are still written but nothing is
   injected. Never read `fired` as "the model was told F times".
-- `responded` means a todo row (any item) appeared between two fires — list-discipline
-  evidence, not proof that the reminded item moved. For item-level claims, read the
-  JSONL: pair each fire's `itemId` with the todo rows after it.
-- A low fire count with clean per-item shares is the healthy state; many fires with
-  responses mean the mechanism is working around a drifting model, which itself is worth
-  reporting.
+- A checkpoint is **one-shot per armed period**: it fires once, then pauses until the model
+  re-arms it with a real change (a status move, a completion, or a re-declared checkpoint). So a
+  given item's `fired` count is how many times it tripped and was re-armed, not a repeating nag.
+- `responded` means a todo row landed after the fire — the model consumed the checkpoint event
+  (re-armed or moved on); it does not prove the reminded item itself moved. For item-level
+  claims, read the JSONL: pair each fire's `itemId` with the todo rows after it.
+- A low fire count with clean per-item shares is the healthy state. A high `ignored` share
+  (fired, never consumed) is the signal worth reporting — checkpoints tripped and the model
+  neither completed nor re-armed them.
 - `modified` counts checkpoint redeclarations: high values mean the declared signals do
   not match the work's real steps — advice goes to the signal design, not to the model.
 

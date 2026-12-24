@@ -593,11 +593,16 @@ v1, v2 and v3 lines. Machine contract: `schemas/workfeed-event-v3.schema.json`.
 
 5. **New event `t:"checkpoint"`** (always `v = 3`). Every todo item carries a mandatory
    checkpoint since v3: `{signal?: {kind, value}, fallback: N}`. The producer watches the
-   in_progress item's signal across pi's own tool events and fires a reminder when the
-   todo state went N turns without an update (`trigger: "fallback"`) or a signal was seen
-   and the todo still was not updated (`trigger: "signal"`); after firing it re-arms with
-   the same checkpoint. Every lifecycle step — create, modify, deactivate, fire — lands
-   as a `checkpoint` row, which is what the digest's checkpoint metrics count.
+   in_progress item's signal across pi's own tool events and fires a reminder **once** — when
+   the todo state went N turns without an update (`trigger: "fallback"`) or a signal was seen
+   and the todo still was not updated (`trigger: "signal"`). **A checkpoint is one-shot: after
+   firing it disarms and stays silent until the model responds** — any real change to the item
+   (a status move, a completion, or a re-declared checkpoint) re-arms it with fresh counters.
+   It is a "check whether this work is done" prompt, not a repeated nag; silence does not
+   accumulate reminders. Re-declaring the checkpoint lands as a `modify` row. Every lifecycle
+   step — create, modify, deactivate, fire — lands as a `checkpoint` row, which is what the
+   digest's checkpoint metrics count.
+
 
 | Field | Req | Meaning |
 |---|---|---|
