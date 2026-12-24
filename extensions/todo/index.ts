@@ -70,6 +70,13 @@ interface Todo {
 	elapsedMs: number;
 	/** required since 0.4 (enforced on write): boundary signal + at least one count bound */
 	checkpoint: Checkpoint;
+	/**
+	 * Checkable leads from the completion evidence, set ONCE at a successful complete and
+	 * never again (evidence is locked: revision would mean forgery). Body text lives only in
+	 * the `t:"evidence"` row; here we keep the short leads the list can surface read-only.
+	 * Absence means no evidence package was carried (neutral, not a failure).
+	 */
+	evidence?: { commit?: string; exitCode?: number; textChars: number };
 }
 
 /** Process-local watch state per item id; reconstructed checkpoints survive restarts, counters do not. */
@@ -357,9 +364,19 @@ function summarize(todos: Todo[], now = Date.now()): string {
 function listText(todos: Todo[], now = Date.now()): string {
 	if (todos.length === 0) return "todo list is empty";
 	const icon = (s: TodoStatus) => (s === "completed" ? "x" : s === "in_progress" ? ">" : "o");
+	const evNote = (t: Todo) => {
+		if (t.status !== "completed") return "";
+		if (!t.evidence) return " [no evidence]";
+		const leads = [
+			t.evidence.commit ? t.evidence.commit.slice(0, 7) : "",
+			t.evidence.exitCode !== undefined ? `exit ${t.evidence.exitCode}` : "",
+			t.evidence.textChars > 0 ? `${t.evidence.textChars}c` : "",
+		].filter(Boolean);
+		return ` [evidence${leads.length ? ": " + leads.join(" ") : ""}]`;
+	};
 	const lines = todos.map((t) => {
 		const el = itemElapsedMs(t, now);
-		return `${icon(t.status)} #${t.id} ${t.text}${el ? ` (${fmtDur(el)})` : ""}`;
+		return `${icon(t.status)} ${t.text}${el ? ` (${fmtDur(el)})` : ""}${evNote(t)}`;
 	});
 	lines.push(summarize(todos, now));
 	return lines.join("\n");
@@ -827,7 +844,18 @@ export default function (pi: ExtensionAPI) {
 					// landed. A rollback above leaves no deactivate row — otherwise the log
 					// would claim a closed checkpoint beside an item that is still open.
 					retireCheckpoint(item);
-					if (evidenceFields) evidenceIds.push(id);
+					if (evidenceFields) {
+						// Lock the checkable leads onto the item once — the body stays only in the
+						// evidence row. This is what action=list reads (B2); there is no later path
+						// that mutates it (completed is terminal, re-complete is a no-op), so it is
+						// effectively immutable.
+						item.evidence = {
+							textChars: evidenceFields.textChars,
+							...(evidenceFields.commit ? { commit: evidenceFields.commit } : {}),
+							...(evidenceFields.exitCode !== undefined ? { exitCode: evidenceFields.exitCode } : {}),
+						};
+						evidenceIds.push(id);
+					}
 					if (wasPending) unattributedIds.push(id);
 				}
 

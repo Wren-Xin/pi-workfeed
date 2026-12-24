@@ -109,5 +109,15 @@ check("digest reports one collected", digest.includes("- collected: 1 evidence p
 const upd = await run({ action: "update", updates: [{ id: 2, status: "in_progress" }] });
 check("completed is terminal", upd.details.todos.find((t) => t.id === 2).status, "completed");
 
+// ---- B2 (0.4): action=list surfaces the locked evidence leads, read-only ----
+const b2 = await run({ action: "list" });
+const b2Text = b2.content[0].text;
+check("B2: completed-with-evidence item lists its checkable leads", /evidence: abc1234 exit 0 14c/.test(b2Text), true);
+check("B2: completed-without-evidence item is flagged, not counted as failure", /\[no evidence\]/.test(b2Text), true);
+// immutable: the idempotent re-complete above ("again") did not rewrite the locked leads
+const locked = b2.details.todos.find((t) => t.id === 2).evidence;
+check("B2: evidence commit is immutable after a re-complete", locked.commit, "abc1234");
+check("B2: evidence textChars is immutable (still the first package, not 'again')", locked.textChars, 14);
+
 console.log(failures === 0 ? "RESULT: PASS" : `RESULT: FAIL (${failures})`);
 process.exit(failures === 0 ? 0 : 1);
