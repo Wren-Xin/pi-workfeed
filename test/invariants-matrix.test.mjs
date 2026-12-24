@@ -1,0 +1,156 @@
+#!/usr/bin/env node
+/**
+ * Invariants matrix (feedback item N). One row per guarantee the tool's own description
+ * makes, each asserted against the REAL API — so a documented "never X" that stops being
+ * enforced turns this red instead of living only in prose. This is exactly the drift the
+ * 12-19 reports kept hitting (e.g. "completed is terminal, never via update" while update
+ * quietly finished items). It does not add enforcement; it binds the promise to the test.
+ *
+ *   node --experimental-strip-types test/invariants-matrix.test.mjs
+ *
+ * Both extensions load in one process so the todo tool's completes reach a bound sink and
+ * the checkpoint lifecycle rows actually land in the journal (matrix rows I-11/I-12 read it).
+ */
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { register } from "node:module";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const ext = join(here, "..", "extensions");
+register("./stubs/pi-loader.mjs", import.meta.url);
+
+const logRoot = mkdtempSync(join(tmpdir(), "wf-matrix-"));
+process.env.PI_WORKFEED_DIR = logRoot;
+process.env.PI_WORKFEED_CONTENT = "1";
+
+let failures = 0;
+const check = (name, actual, expected) => {
+	const ok = JSON.stringify(actual) === JSON.stringify(expected);
+	if (!ok) failures += 1;
+	console.log(`${ok ? "ok  " : "FAIL"} ${name}: ${JSON.stringify(actual)}${ok ? "" : ` (expected ${JSON.stringify(expected)})`}`);
+};
+const has = (name, hay, needle) => {
+	const ok = String(hay).includes(needle);
+	if (!ok) failures += 1;
+	console.log(`${ok ? "ok  " : "FAIL"} ${name}: ${ok ? "found" : "missing"} ${JSON.stringify(needle)}`);
+};
+
+// ---- one host process, both extensions sharing the sink (mirrors a real pi run) ----
+const handlers = new Map();
+const bus = new Map();
+const pi = {
+	on(n, f) {
+		if (!handlers.has(n)) handlers.set(n, []);
+		handlers.get(n).push(f);
+	},
+	tools: [],
+	commands: [],
+	entries: [],
+	registerTool(d) {
+		this.tools.push(d);
+	},
+	registerCommand(d) {
+		this.commands.push(d);
+	},
+	appendEntry(t, d) {
+		this.entries.push({ t, d });
+	},
+	events: { on(n, f) { bus.set(n, f); }, emit(n, d) { bus.get(n)?.(d); } },
+};
+const ctx = {
+	hasUI: false,
+	cwd: "D:\\demo",
+	model: { id: "q", provider: "local" },
+	sessionManager: { getSessionId: () => "sid-matrix", getBranch: () => [], getEntries: () => [], getSessionFile: () => "x.jsonl" },
+	ui: { setStatus() {}, notify() {} },
+};
+
+const journalMod = await import(pathToFileURL(join(ext, "journal", "index.ts")).href);
+const todoMod = await import(pathToFileURL(join(ext, "todo", "index.ts")).href);
+journalMod.default(pi);
+todoMod.default(pi);
+const fire = async (name, event) => {
+	for (const f of handlers.get(name) ?? []) await f(event, ctx);
+};
+await fire("session_start", { reason: "startup" });
+
+const todo = pi.tools.find((t) => t.name === "workfeed_todo");
+const run = (args) => todo.execute("c", args, undefined, undefined, ctx);
+const statusOf = (res, id) => res.details.todos.find((t) => t.id === id)?.status;
+const idOf = (res, text) => res.details.todos.find((t) => t.text === text)?.id;
+const reset = async () => run({ action: "clear" });
+
+// I-1: "action=update moves items between pending and in_progress but cannot finish one."
+await reset();
+let r = await run({ action: "write", todos: [{ text: "open", status: "pending" }] });
+const oid = idOf(r, "open");
+r = await run({ action: "update", updates: [{ id: oid, status: "completed" }] });
+check("I-1 update cannot finish an item (refused)", r.details.refusedCompletedIds, [oid]);
+check("I-1 the item stays open", statusOf(r, oid), "pending");
+
+// I-2 / I-3: "Completed items are terminal" + idempotent completion (no second evidence).
+await reset();
+r = await run({ action: "write", todos: [{ text: "fin", status: "in_progress" }] });
+const fid = idOf(r, "fin");
+await run({ action: "complete", id: fid, evidence: { text: "npm test green", exitCode: 0 } });
+r = await run({ action: "update", updates: [{ id: fid, status: "pending" }] });
+check("I-2 completed cannot be reopened via update (locked)", r.details.lockedIds, [fid]);
+check("I-2 status stays completed", statusOf(r, fid), "completed");
+r = await run({ action: "complete", id: fid, evidence: { text: "again" } });
+has("I-3 re-complete is a harmless no-op", r.content[0].text, "already completed");
+
+// I-4: "ids are never reused inside a session" (survives a clear).
+const preMax = Math.max(0, ...(await run({ action: "list" })).details.todos.map((t) => t.id));
+await reset();
+r = await run({ action: "write", todos: [{ text: "fresh", status: "pending" }] });
+check("I-4 a post-clear item's id exceeds the pre-clear max", idOf(r, "fresh") > preMax, true);
+
+// I-5: an empty list is rejected, not silently accepted.
+r = await run({ action: "write", todos: [] });
+check("I-5 empty write rejected", r.details.error, "empty todos");
+
+// I-6 / I-7: runtime arg errors name the field and echo what was received (F, 0.3.2).
+r = await run({ action: "complete" });
+has("I-6 complete-with-no-id names the action", r.content[0].text, "action=complete");
+has("I-6 complete-with-no-id echoes received", r.content[0].text, "received:");
+r = await run({ action: "update" });
+has("I-7 update-with-no-updates names the field", r.content[0].text, "updates");
+has("I-7 update-with-no-updates echoes received", r.content[0].text, "received:");
+
+// I-8 / I-9: auto-advance keeps attribution; auto_next:false suppresses it.
+await reset();
+r = await run({ action: "write", todos: [{ text: "a1", status: "in_progress" }, { text: "a2", status: "pending" }] });
+const a1 = idOf(r, "a1");
+const a2 = idOf(r, "a2");
+r = await run({ action: "complete", id: a1 });
+check("I-8 completing the last active advances next pending", r.details.advancedTo, a2);
+await reset();
+r = await run({ action: "write", todos: [{ text: "b1", status: "in_progress" }, { text: "b2", status: "pending" }] });
+const b1 = idOf(r, "b1");
+r = await run({ action: "complete", id: b1, auto_next: false });
+check("I-9 auto_next:false does not advance", r.details.advancedTo, undefined);
+
+// I-10: a pending -> complete is flagged unattributed, not a silent 0s.
+await reset();
+r = await run({ action: "write", todos: [{ text: "p", status: "pending" }] });
+const pid = idOf(r, "p");
+r = await run({ action: "complete", id: pid });
+check("I-10 pending completion flagged unattributed", r.details.unattributedIds, [pid]);
+
+// I-11 / I-12: mandatory checkpoints are mandatory in the WIRE too — a create row on write,
+// a deactivate row once the item retires (complete/clear/drop). Guards the promise that the
+// log records the checkpoint lifecycle, not just the tool result.
+const jsonl = (() => {
+	for (const d of readdirSync(logRoot)) {
+		const dir = join(logRoot, d);
+		for (const f of readdirSync(dir)) if (f.endsWith(".jsonl")) return readFileSync(join(dir, f), "utf8");
+	}
+	return "";
+})();
+check("I-11 checkpoint create rows reached the journal", jsonl.includes('"op":"create"'), true);
+check("I-12 checkpoint deactivate row on retirement", jsonl.includes('"op":"deactivate"'), true);
+
+console.log(failures === 0 ? "RESULT: PASS" : `RESULT: FAIL (${failures})`);
+process.exit(failures === 0 ? 0 : 1);
