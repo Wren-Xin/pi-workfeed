@@ -93,6 +93,29 @@ const failingMd = buildDigest(aggregate(failing.events, {}, failing.integrity));
 check("last failures shows the tail line (G④)", failingMd.includes("FAILED: could not bind port 8080"), true);
 check("last failures does NOT lead with the passing first line (G④)", !/last failures[\s\S]*All checks passed/.test(failingMd), true);
 
+// ---- 2d. session idle estimate: gap between two settled tasks (K) ----
+const idled = parseLogDetailed([
+	line({ ...base, ts: 1000, t: "session", model: "m", provider: "p" }),
+	line({ ...base, task: 1, ts: 1000, t: "prompt", chars: 5, model: "m" }),
+	line({ ...base, task: 1, ts: 1500, t: "settle", taskMs: 500, aborted: false, turns: 1, tools: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }),
+	// next instruction arrives 8.5s after the previous task settled
+	line({ ...base, task: 2, ts: 10000, t: "prompt", chars: 5, model: "m" }),
+	line({ ...base, task: 2, ts: 10500, t: "settle", taskMs: 500, aborted: false, turns: 1, tools: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }),
+].join("\n"));
+const idledMd = buildDigest(aggregate(idled.events, {}, idled.integrity));
+check("session idle estimated between tasks (K)", idledMd.includes("- session idle: 8.5s across 1 gap between settled tasks (max 8.5s)"), true);
+
+// no gap between back-to-back tasks → no idle line
+const noIdle = parseLogDetailed([
+	line({ ...base, ts: 1000, t: "session", model: "m", provider: "p" }),
+	line({ ...base, task: 1, ts: 1000, t: "prompt", chars: 5, model: "m" }),
+	line({ ...base, task: 1, ts: 1500, t: "settle", taskMs: 500, aborted: false, turns: 1, tools: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }),
+	line({ ...base, task: 2, ts: 1500, t: "prompt", chars: 5, model: "m" }),
+	line({ ...base, task: 2, ts: 2000, t: "settle", taskMs: 500, aborted: false, turns: 1, tools: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }),
+].join("\n"));
+const noIdleMd = buildDigest(aggregate(noIdle.events, {}, noIdle.integrity));
+check("no idle line when tasks are back-to-back (K)", !noIdleMd.includes("session idle"), true);
+
 
 // ---- 3. response accounting: fire after the last todo row is ignored ----
 const ignoredOnly = parseLogDetailed([

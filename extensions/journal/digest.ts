@@ -132,6 +132,8 @@ export interface DigestInput {
 	writers?: Array<{ pid: number; first: number; last: number }>;
 	/** last failed turn's cause (from the v3 turn.end error rows); present only when a turn errored */
 	errorCause?: string;
+	/** session idle estimate (K): wall time between one settled task and the next instruction */
+	idle?: { ms: number; maxMs: number; gaps: number };
 	/** wire v3 checkpoint lifecycle counts; absent when no checkpoint row exists */
 	checkpoints?: {
 		create: number;
@@ -305,6 +307,11 @@ export function buildDigest(input: DigestInput): string {
 			const open = q.unsettled ?? 0;
 			lines.push(
 				`- task coverage: ${tasks.length}/${q.prompts} prompts have a settle${open > 0 ? ` — ${open} ${open === 1 ? "was" : "were"} killed or ${open === 1 ? "is" : "are"} still open, so ${open === 1 ? "its" : "their"} duration and tokens are unknown, not zero` : ""}`,
+			);
+		}
+		if (input.idle && input.idle.gaps > 0) {
+			lines.push(
+				`- session idle: ${fmtDur(input.idle.ms)} across ${input.idle.gaps} gap${input.idle.gaps === 1 ? "" : "s"} between settled tasks (max ${fmtDur(input.idle.maxMs)}) — the agent had finished and waited for the next instruction, not working`,
 			);
 		}
 		// A failed or aborted compaction is invisible in the tables: no task or tool row

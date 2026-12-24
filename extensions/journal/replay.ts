@@ -442,6 +442,21 @@ export function aggregate(
 			if (o > 0) overlaps.push({ a: intervals[i].index, b: intervals[j].index, ms: o });
 		}
 	}
+	// Session idle (K): the wall time the agent sat between one settled task and the
+	// next instruction — genuinely not working, distinct from in-task wait or a running
+	// tool. Estimated from the ordered settled intervals only; an unfinished tail is not
+	// counted (its idle is unknown, not zero).
+	let idleMs = 0;
+	let idleMaxMs = 0;
+	let idleGaps = 0;
+	for (let i = 0; i < intervals.length - 1; i += 1) {
+		const g = intervals[i + 1].from - intervals[i].to;
+		if (g > 0) {
+			idleMs += g;
+			idleGaps += 1;
+			if (g > idleMaxMs) idleMaxMs = g;
+		}
+	}
 	const firstPromptTs = [...taskStartTs.values()].sort((a, b) => a - b)[0];
 	const lastSettleTs = [...settleTs.values()].sort((a, b) => a - b).pop();
 	const spanMs = firstPromptTs !== undefined && lastSettleTs !== undefined ? lastSettleTs - firstPromptTs : undefined;
@@ -470,6 +485,7 @@ export function aggregate(
 				}
 			: {}),
 		...(errorCause ? { errorCause } : {}),
+		...(idleGaps > 0 ? { idle: { ms: idleMs, maxMs: idleMaxMs, gaps: idleGaps } } : {}),
 		...(checkpointCounts.fire > 0 || checkpointCounts.create > 0
 			? { checkpoints: { ...checkpointCounts, fires: checkpointFires, todoRowTs } }
 			: {}),

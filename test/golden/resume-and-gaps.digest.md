@@ -16,6 +16,7 @@
 - token totals: 2/2 tasks report a non-zero total
 - completion evidence: 0 packages (nothing was submitted; absence is neutral, not a failure)
 - task coverage: 2/2 prompts have a settle
+- session idle: 1m30s across 1 gap between settled tasks (max 1m30s) — the agent had finished and waited for the next instruction, not working
 - log integrity: 16 lines, 0 dropped, 0 of unknown type
 
 ## anomalies

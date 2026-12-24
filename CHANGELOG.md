@@ -22,9 +22,14 @@ Fixed (digest truth and tool-error clarity — cluster-three defects from the 12
   an empty `updates`, and `action=complete` with no `id`/`ids`, report the offending field
   and a preview of the received value. (Host-level JSON/schema rejection still happens
   before the tool runs and is out of the extension's reach — reported separately.)
+- **The digest now estimates session idle.** A new data-quality line, "session idle: …
+  across N gap(s) between settled tasks (max …)", sums the wall time between one settled
+  task and the next instruction — waiting for the user, not working. Estimated from the
+  ordered settled intervals only; an unfinished tail is not counted.
 
 Test suites: `test/anomalies.test.mjs` extended to pin the cause line, the sequential-restart
-gap, the concurrent-writer split, and the tail-line failure.
+gap, the concurrent-writer split, the tail-line failure, and the session-idle estimate; the
+`resume-and-gaps` golden regenerated (it now carries the idle line).
 
 ## [0.3.1] - 2026-12-24
 
