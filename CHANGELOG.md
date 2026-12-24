@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.3.3] - 2026-12-24
+
+Changed (evidence lead-strength split; wire v3 unchanged, digest layer only):
+
+- **A bare test exit code is no longer counted as a strong lead.** The
+  `## completion evidence` section previously reported a single number — "externally
+  checkable: N/M carry a commit hash **or** test exit code" — which let `exit 0` stand as
+  evidence of completion even though it only shows a command ran, not that it checked the
+  requirement. The digest now splits leads into **commit-backed** (checkable against the
+  repo), **exit-code-only** (a weak lead), and **text-only**, and the bundled analysis skill
+  tells the reader to prefer commit-backed leads for completion claims.
+
+Added:
+
+- **An invariants matrix test** (`test/invariants-matrix.test.mjs`). Each documented
+  guarantee the `workfeed_todo` tool makes is paired with an assertion that the API
+  actually enforces it (update cannot finish an item; completed is terminal and not
+  reopenable; completion is idempotent; ids never reused across a clear; empty list
+  rejected; arg errors name the field; auto-advance and its `auto_next:false` opt-out;
+  pending→complete flagged; checkpoint create/deactivate rows reach the journal). It does
+  not add enforcement — it turns "prose says X is forbidden" into a red test if X ever
+  becomes reachable again, the drift the 12-19 reports kept hitting.
+
 ## [0.3.2] - 2026-12-24
 
 Fixed (digest truth and tool-error clarity — cluster-three defects from the 12-19 session reports; wire v3 unchanged, all changes are in the derived digest layer or the tool's own runtime messages):
