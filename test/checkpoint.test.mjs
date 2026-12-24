@@ -82,7 +82,7 @@ check("omitted checkpoint defaulted", cp[1].signal === undefined && cp[1].fallba
 check("bad regex degrades to fallback-only", cp[2].signal === undefined, true);
 check("oversized fallback clamped", cp[2].fallback, 20);
 
-// ---- 4a. fallback fire + 5. re-arm ----
+// ---- 4a. fallback fire: fires ONCE at the bound, then pauses ----
 for (let i = 0; i < 2; i += 1) await pi.handlers.get("turn_end")({});
 rows = readFileSync(logPath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
 cp = rows.filter((r) => r.t === "checkpoint" && r.op === "fire");
@@ -91,36 +91,50 @@ check("fire names the item", cp[0].itemId, 1);
 check("fire trigger", cp[0].trigger, "fallback");
 check("fire rounds", cp[0].rounds, 2);
 check("reminder injected once", sent.length, 1);
-check("reminder names the item and action", /#1/.test(sent[0].content) && /workfeed_todo/.test(sent[0].content), true);
+check("reminder names the item and the tool", /#1/.test(sent[0].content) && /workfeed_todo/.test(sent[0].content), true);
+check("reminder is a check prompt (complete or re-arm), not a list-drift nag", /DONE/.test(sent[0].content) && /re-declare this checkpoint/.test(sent[0].content), true);
 check("reminder is context-only", sent[0].display, false);
 
-await pi.handlers.get("turn_end")({});
-await pi.handlers.get("turn_end")({});
+// ---- 5. one-shot: bare turns after a fire do NOT re-remind while paused ----
+for (let i = 0; i < 3; i += 1) await pi.handlers.get("turn_end")({});
 rows = readFileSync(logPath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
 cp = rows.filter((r) => r.t === "checkpoint" && r.op === "fire");
-check("re-arm: fires again after the bound", cp.length, 2);
-check("re-arm keeps the trigger honest", cp[1].trigger, "fallback");
-check("reminder injected again", sent.length, 2);
+check("no re-fire while paused (one-shot)", cp.length, 1);
+check("no extra reminder while paused", sent.length, 1);
 
-// ---- 6. only a REAL state change resets the watch: a no-op update is not a response ----
+// ---- 6. only a REAL response re-arms; a no-op update does not ----
 const noop = await run({ action: "update", updates: [{ id: 1, status: "in_progress" }] });
 check("no-op update changes nothing", noop.details.lockedIds === undefined && noop.details.unresolvedIds, []);
 await pi.handlers.get("turn_end")({});
 await pi.handlers.get("turn_end")({});
 rows = readFileSync(logPath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+check("a no-op update does not re-arm (still one fire)", rows.filter((r) => r.t === "checkpoint" && r.op === "fire").length, 1);
+// the model responds for real (item moves, then returns) -> the watch re-arms
+await run({ action: "update", updates: [{ id: 1, status: "pending" }] });
+await run({ action: "update", updates: [{ id: 1, status: "in_progress" }] });
+for (let i = 0; i < 2; i += 1) await pi.handlers.get("turn_end")({});
+rows = readFileSync(logPath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
 cp = rows.filter((r) => r.t === "checkpoint" && r.op === "fire");
-check("no-op update does not reset the watch", cp.length, 3);
-check("third fire is still the fallback bound", cp[2].trigger, "fallback");
-check("third fire rounds", cp[2].rounds, 2);
+check("a real response re-arms and it can fire again", cp.length, 2);
+check("re-fired via the fallback bound", cp[1].trigger, "fallback");
+check("reminder re-injected after re-arm", sent.length, 2);
 
-// ---- 4b. signal fire ----
+// ---- 4b. signal fire (one-shot): the declared signal reaching it fires once ----
+// the last fire paused it; a real response re-arms, then the signal reaching it fires again
+await run({ action: "update", updates: [{ id: 1, status: "pending" }] });
+await run({ action: "update", updates: [{ id: 1, status: "in_progress" }] });
 await pi.handlers.get("tool_call")({ toolName: "edit" });
 await pi.handlers.get("turn_end")({});
 rows = readFileSync(logPath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
 cp = rows.filter((r) => r.t === "checkpoint" && r.op === "fire");
-check("signal fire one turn after the step", cp.length, 4);
-check("signal trigger", cp[3].trigger, "signal");
-check("signal rounds", cp[3].rounds, 1);
+check("signal fire after the step", cp.length, 3);
+check("signal trigger", cp[2].trigger, "signal");
+check("signal rounds", cp[2].rounds, 1);
+// a second signal on the same armed period does not re-fire — it is one-shot
+await pi.handlers.get("tool_call")({ toolName: "edit" });
+await pi.handlers.get("turn_end")({});
+rows = readFileSync(logPath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+check("signal fire is one-shot (no re-fire until re-armed)", rows.filter((r) => r.t === "checkpoint" && r.op === "fire").length, 3);
 
 // ---- 3. modify + deactivate ----
 const deactivatesBefore = rows.filter((r) => r.t === "checkpoint" && r.op === "deactivate").length;

@@ -171,5 +171,24 @@ check("J-4 re-complete appended no second package (evidence idempotent)", jlines
 const torn = parseLogDetailed('{"v":3,"ts":1,"sid":"x","task":0,"t":"session","pid":1,"reason":"startup"}\n{"v":3,"ts":2,"si');
 check("J-5 an interrupted final line is flagged tornTail, not skipped", torn.integrity.tornTail, 2);
 
+// I-13: checkpoints are one-shot per armed period (the 0.4 redefinition) — fire once, then pause
+// until the model re-arms with a real change. Guards schema §14.5's new wording.
+const countFires = () =>
+	readdirSync(logRoot)
+		.flatMap((d) => readdirSync(join(logRoot, d)).filter((f) => f.endsWith(".jsonl")).flatMap((f) => readFileSync(join(logRoot, d, f), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l))))
+		.filter((l) => l.t === "checkpoint" && l.op === "fire").length;
+await reset();
+r = await run({ action: "write", todos: [{ text: "oneshot", status: "in_progress", checkpoint: { fallback: 2 } }] });
+const oneshotId = idOf(r, "oneshot");
+const fires0 = countFires();
+for (let i = 0; i < 2; i += 1) await fire("turn_end", {}); // reaches the bound -> fires once
+for (let i = 0; i < 5; i += 1) await fire("turn_end", {}); // paused -> no further fire
+check("I-13 checkpoint fires once then pauses (one-shot)", countFires() - fires0, 1);
+// a real response re-arms it, so the bound can trip again
+await run({ action: "update", updates: [{ id: oneshotId, status: "pending" }] });
+await run({ action: "update", updates: [{ id: oneshotId, status: "in_progress" }] });
+for (let i = 0; i < 2; i += 1) await fire("turn_end", {});
+check("I-13 a real response re-arms the checkpoint", countFires() - fires0, 2);
+
 console.log(failures === 0 ? "RESULT: PASS" : `RESULT: FAIL (${failures})`);
 process.exit(failures === 0 ? 0 : 1);

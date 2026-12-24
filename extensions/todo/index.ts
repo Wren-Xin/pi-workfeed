@@ -67,6 +67,13 @@ interface Watch {
 	signalSeen: boolean;
 	/** number of times this checkpoint fired (digest counts lifecycle rows, not this) */
 	fires: number;
+	/**
+	 * one-shot gate (0.4 checkpoint redefinition): a checkpoint fires at most once,
+	 * then disarms. It re-arms only when the model actually responds — a real todo
+	 * change (see publish) — which is the "re-set the checkpoint / record progress"
+	 * the reminder asks for. While disarmed it observes nothing and cannot fire.
+	 */
+	armed: boolean;
 }
 
 interface TodoDetails {
@@ -313,7 +320,7 @@ export default function (pi: ExtensionAPI) {
 	const watchOf = (id: number): Watch => {
 		let w = watch.get(id);
 		if (!w) {
-			w = { roundsSinceUpdate: 0, signalSeen: false, fires: 0 };
+			w = { roundsSinceUpdate: 0, signalSeen: false, fires: 0, armed: true };
 			watch.set(id, w);
 		}
 		return w;
@@ -364,13 +371,14 @@ export default function (pi: ExtensionAPI) {
 		if (sig === lastSig) return;
 		lastSig = sig;
 		rev += 1;
-		// a real state change is exactly what a checkpoint waits for: reset the
-		// watch counters for every item still in progress (the model "responded")
+		// a real state change is the model's response: re-arm every still-active
+		// checkpoint and restart its watch (rounds, signal, and the one-shot gate).
 		for (const t of todos) {
 			if (t.status === "in_progress") {
 				const w = watchOf(t.id);
 				w.roundsSinceUpdate = 0;
 				w.signalSeen = false;
+				w.armed = true;
 			}
 		}
 		pi.events.emit("workfeed:todo", { todos: todos.map((t) => ({ ...t })), nextId, rev, sessionId: ctx.sessionManager.getSessionId?.() });
@@ -461,8 +469,9 @@ export default function (pi: ExtensionAPI) {
 
 	// ---- checkpoint watch (wire v3) ----
 	// Signals are observed from the same pi events the journal sees. Only the
-	// in_progress items' checkpoints watch; a signal is "a step happened", not
-	// "progress was recorded" — that distinction is the whole point.
+	// in_progress, still-armed checkpoints watch: a signal is the checkpoint's
+	// trigger, and once it fires the checkpoint disarms until the model re-arms it
+	// by acting on the item (see the one-shot gate in turn_end and publish).
 
 	const activeItems = () => todos.filter((t) => t.status === "in_progress");
 
@@ -471,6 +480,7 @@ export default function (pi: ExtensionAPI) {
 		for (const item of activeItems()) {
 			const sig = item.checkpoint.signal;
 			if (!sig) continue;
+			if (!watchOf(item.id).armed) continue;
 			if (sig.kind === "tool" && e.toolName === sig.value) watchOf(item.id).signalSeen = true;
 			if (sig.kind === "command" && (e.toolName === "bash" || e.toolName === "powershell")) {
 				const cmd = (e.input as { command?: string } | undefined)?.command ?? "";
@@ -490,6 +500,7 @@ export default function (pi: ExtensionAPI) {
 		for (const item of activeItems()) {
 			const sig = item.checkpoint.signal;
 			if (!sig || sig.kind !== "pattern") continue;
+			if (!watchOf(item.id).armed) continue;
 			try {
 				if (new RegExp(sig.value).test(out)) watchOf(item.id).signalSeen = true;
 			} catch {
@@ -501,10 +512,14 @@ export default function (pi: ExtensionAPI) {
 	pi.on("turn_end", async () => {
 		for (const item of activeItems()) {
 			const w = watchOf(item.id);
+			if (!w.armed) continue; // already fired this round; re-arms only when the model acts on the item
 			w.roundsSinceUpdate += 1;
-			// fire = signal observed but the todo was not updated afterwards, OR the
-			// fallback round bound reached. Either way: remind, journal, re-arm.
-			const bySignal = w.signalSeen && w.roundsSinceUpdate >= 1;
+			// One-shot (0.4 redefinition): a checkpoint fires ONCE — when its declared
+			// signal was reached, or when the fallback round bound passed without any todo
+			// change — then DISARMS. It means "stop and check whether this work is done",
+			// not "you forgot to update the list". A real response (any todo change, or a
+			// re-declared checkpoint) re-arms it; silence does not spam the model.
+			const bySignal = w.signalSeen;
 			const byFallback = w.roundsSinceUpdate >= item.checkpoint.fallback;
 			if (!bySignal && !byFallback) continue;
 			const trigger = bySignal ? "signal" : "fallback";
@@ -516,14 +531,15 @@ export default function (pi: ExtensionAPI) {
 					// pending messages; deliverAs:"nextTurn" would wait for the next user prompt.
 					pi.sendMessage({
 						customType: "workfeed:checkpoint",
-						content: `checkpoint: item #${item.id} "${item.text}" has gone ${w.roundsSinceUpdate} turn(s) without a todo update (trigger: ${trigger}). Call workfeed_todo (action=update or action=complete) to record the actual progress now.`,
+						content: `checkpoint: item #${item.id} "${item.text}" — ${trigger === "signal" ? "its declared signal was reached" : `it ran ${w.roundsSinceUpdate} turn(s) with no todo update`}. Check the work: if it is DONE, finish it with workfeed_todo action=complete (add evidence if useful); if NOT done, re-declare this checkpoint in workfeed_todo (or make any real change to the item) to keep watching. It has fired once and is now paused — it will not remind again until you re-arm it.`,
 						display: false,
 					});
 				} catch {
 					/* a failed reminder must not break the turn */
 				}
 			}
-			// re-arm: same signal, fresh counters (the digest reads fire rows, not this)
+			// disarm: one reminder per armed period; re-arms only on a real response (see publish).
+			w.armed = false;
 			w.roundsSinceUpdate = 0;
 			w.signalSeen = false;
 		}
@@ -533,11 +549,11 @@ export default function (pi: ExtensionAPI) {
 		name: "workfeed_todo",
 		label: "Todo",
 		description:
-			"Maintain the task list and time each item automatically. action=write replaces the whole list (timing is kept for items whose text matches); action=update changes only the status of existing items by id and CANNOT finish one — marking completed there is refused; action=complete (with an id, or an ids array to finish several at once) is the only way to finish an item and may carry an evidence package; action=list is read-only; action=clear empties it. Completed items are locked and cannot be reopened. Keep at most one item in_progress; after a complete closes the last active item, the next pending one is auto-advanced to in_progress so later tool calls stay attributed (pass auto_next:false to stop it). Item ids keep counting up for the whole session and are never reused, so they stay unique join keys. Every item carries a mandatory checkpoint: when the item goes N turns without a todo update (or a declared signal fired without an update), a reminder is injected — declare a signal that matches a real progress step of that item, or rely on the fallback.",
-		promptSnippet: "Track work in a task list with per-item timing and mandatory checkpoints; record completion evidence",
+			"Maintain the task list and time each item automatically. action=write replaces the whole list (timing is kept for items whose text matches); action=update changes only the status of existing items by id and CANNOT finish one — marking completed there is refused; action=complete (with an id, or an ids array to finish several at once) is the only way to finish an item and may carry an evidence package; action=list is read-only; action=clear empties it. Completed items are locked and cannot be reopened. Keep at most one item in_progress; after a complete closes the last active item, the next pending one is auto-advanced to in_progress so later tool calls stay attributed (pass auto_next:false to stop it). Item ids keep counting up for the whole session and are never reused, so they stay unique join keys. Every item carries a mandatory checkpoint: it fires ONCE when its declared signal is reached or the item runs N turns without any todo change, then PAUSES until you respond — read a fire as 'is this work done?', then finish it with action=complete or re-declare the checkpoint (any real change to the item) to re-arm it. Declare a signal that matches a real progress step, or rely on the fallback; a fired checkpoint does not nag until re-armed.",
+		promptSnippet: "Track work in a task list with per-item timing and one-shot checkpoints; record completion evidence",
 		promptGuidelines: [
 			"Use workfeed_todo with action=write for any work with more than one step — set up the list before you start, not after. To change progress, call action=update with the item id to move it between pending and in_progress; keep exactly one item in_progress. action=update cannot finish an item: marking it completed there is refused.",
-			"Every item carries a mandatory checkpoint (defaulted when omitted): declare a signal matching a real step of that item (tool name, command substring, or output regex) plus a fallback round bound. When a checkpoint fires, call workfeed_todo immediately — the reminder means your list has drifted from reality.",
+			"Every item carries a mandatory checkpoint (defaulted when omitted): declare a signal matching a real step of that item (tool name, command substring, or output regex) plus a fallback round bound. A checkpoint fires ONCE — on the signal, or after the fallback turns with no todo change — then pauses. Treat the fire as a check: if the work is done, action=complete it; if not, re-declare the checkpoint (or make any real change to the item) to re-arm it. It will not nag again until re-armed.",
 			"Write the list in a turn of its own, before the tools it tracks. A tool call made while no item is in_progress is recorded with no item, so bundling the todo write with a bash/read call in the same turn costs that call its attribution and lowers the digest's attribution rate.",
 			"Call workfeed_todo again after each meaningful step so progress is visible. To finish an item, call action=complete with its id (or ids=[...] to finish several in one call) — never mark completion via action=update. Completing the last in_progress item auto-advances the next pending one so timing and attribution keep running; pass auto_next:false only if you will set the next item yourself. Verify the result first.",
 			"Pass evidence with action=complete in the SAME call that finishes the item: free text in evidence.text describing what was checked and the result, plus optional commit / exitCode fields if useful. Evidence is recorded and locked at completion — it cannot be added or changed afterwards. Completing without evidence is allowed; evidence packages are optional and their absence is neutral, not a failure.",
@@ -827,6 +843,14 @@ export default function (pi: ExtensionAPI) {
 				const before = lastCheckpointSig.get(item.id);
 				if (before === undefined) journalCheckpoint("create", item);
 				else if (before !== sig) journalCheckpoint("modify", item);
+				// (re)declaring a checkpoint re-arms its watch — the model's way to say
+				// "not done yet, keep watching" after a one-shot fire.
+				if (before === undefined || before !== sig) {
+					const w = watchOf(item.id);
+					w.armed = true;
+					w.roundsSinceUpdate = 0;
+					w.signalSeen = false;
+				}
 				lastCheckpointSig.set(item.id, sig);
 			}
 			for (const gone of dropped) {
