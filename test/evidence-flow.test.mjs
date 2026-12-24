@@ -64,6 +64,7 @@ check("mixed log: evidence not flagged unknown", parsed.integrity.unknown, []);
 const agg = aggregate(parsed.events, { sid: "flow", cwd: "<…>/demo" });
 check("aggregate: three evidence packages", agg.evidence?.records.length, 3);
 check("aggregate: two are externally checkable", agg.evidence?.checkable, 2);
+check("aggregate: one commit-backed, one exit-code-only (E strength split)", { commitBacked: agg.evidence?.commitBacked, exitOnly: agg.evidence?.exitOnly }, { commitBacked: 1, exitOnly: 1 });
 check("aggregate: item ids preserved", agg.evidence?.records.map((r) => r.item), [1, 2, 3]);
 check("aggregate: free-text body not carried, only its length", agg.evidence?.records[0].textChars, 142);
 
@@ -71,7 +72,7 @@ check("aggregate: free-text body not carried, only its length", agg.evidence?.re
 const md = buildDigest(agg);
 has("digest: evidence section present", md, "## completion evidence");
 has("digest: collected count", md, "- collected: 3 evidence packages");
-has("digest: checkable ratio", md, "- externally checkable: 2/3 carry a commit hash or test exit code");
+has("digest: lead strength splits commit vs exit-code-only", md, "- lead strength: 1 commit-backed (checkable against the repo) · 1 exit-code-only (a command ran, not proof it checked the requirement) · 1 text only");
 has("digest: commit lead", md, "| 1 | 142 chars | commit 8f3a2c1deadbee |");
 has("digest: exit-code lead", md, "| 2 | 89 chars | exit 0 |");
 has("digest: no-lead row uses a dash", md, "| 3 | 61 chars | — |");

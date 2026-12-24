@@ -82,6 +82,10 @@ export interface EvidenceStats {
 	records: EvidenceRecord[];
 	/** packages carrying a commit hash or a test exit code */
 	checkable: number;
+	/** E (0.3.3): packages carrying a commit hash — checkable against the repo */
+	commitBacked?: number;
+	/** packages carrying only a bare exit code — shows a command ran, not that it checked the requirement */
+	exitOnly?: number;
 }
 
 /**
@@ -519,7 +523,12 @@ export function buildDigest(input: DigestInput): string {
 		lines.push("## completion evidence");
 		lines.push("");
 		lines.push(`- collected: ${e.records.length} evidence package${e.records.length === 1 ? "" : "s"}`);
-		lines.push(`- externally checkable: ${e.checkable}/${e.records.length} carry a commit hash or test exit code`);
+		const strong = e.commitBacked ?? e.records.filter((r) => r.commit !== undefined).length;
+		const weak = e.exitOnly ?? e.records.filter((r) => r.commit === undefined && r.exitCode !== undefined).length;
+		const textOnly = e.records.length - strong - weak;
+		lines.push(
+			`- lead strength: ${strong} commit-backed (checkable against the repo) · ${weak} exit-code-only (a command ran, not proof it checked the requirement) · ${textOnly} text only`,
+		);
 		lines.push(
 			"- note: self-reported at completion and locked; a lead for verification, not verification itself. Items without evidence are simply not collected — not failed, incomplete, or non-compliant.",
 		);

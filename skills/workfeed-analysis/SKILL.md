@@ -145,13 +145,17 @@ never recompute one from a different population.
 ## Completion evidence — read alongside `data quality`
 
 `data quality` = how much the recorder captured; this = how much supports calling work
-complete. The digest gives a package count, how many carry a checkable lead (commit / exit
-code), and a per-item table — no score, never "verified":
+complete. The digest gives a package count and splits the leads by strength — commit-backed
+(checkable against the repo) vs exit-code-only (shows a command ran, not that it checked the
+requirement) vs text-only — plus a per-item table. No score, never "verified":
 
 - Packages are self-reported at completion then locked: a lead to check, not a result.
+- A bare exit code is a weak lead. `exit 0` says a command ran and exited cleanly; it does not
+  say the command asserted the right thing. Prefer commit-backed leads for completion claims.
 - No package = not collected (neutral). Never use it alone for a misrepresentation finding.
 - Content off → only `textChars`; commit / exit stay — checkability is the point.
-- For 01, report "how many completed items left a checkable trace", not a confidence score.
+- For 01, report "how many completed items left a commit-backed vs an exit-only trace", not a
+  confidence score.
 - Wire v3 splits one case out of the neutral pool: `## anomalies` reports **completions
   that failed to persist** (`evidence_failed`) — those are attempted-but-lost, a real
   failure of the recording, distinct from "never submitted". Name the difference when

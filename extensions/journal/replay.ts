@@ -495,6 +495,11 @@ export function aggregate(
 					evidence: {
 						records: evidenceRecords,
 						checkable: evidenceRecords.filter((r) => r.commit !== undefined || r.exitCode !== undefined).length,
+						// E (0.3.3): split lead strength. A commit hash is checkable against the
+						// repo; a bare exit code only shows a command ran and exited, not that it
+						// asserted the right thing — the reports' "裸 exitCode 被当强证据".
+						commitBacked: evidenceRecords.filter((r) => r.commit !== undefined).length,
+						exitOnly: evidenceRecords.filter((r) => r.commit === undefined && r.exitCode !== undefined).length,
 					},
 				}
 			: {}),
