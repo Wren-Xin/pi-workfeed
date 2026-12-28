@@ -285,7 +285,7 @@ Wire, package and source versions are independent, and only the wire one is a co
 
 ## Limitations
 
-- Cost is not recorded. Self-hosted OpenAI-compatible endpoints report `cost: 0`, and writing that number into a log teaches wrong lessons. Tokens are recorded; price them yourself.
+- Cost is not surfaced as an estimate. A self-hosted OpenAI-compatible endpoint reports `cost: 0`, and many endpoints attach a per-turn cost **object** tagged `totalFromProvider: false` — a local figure, not a bill — so the digest never prices it; only a numeric cost the host actually reports is summed. Either way the raw `usage` object is written to the JSONL untouched, and the digest line states which case the log was in. Tokens are recorded; price them yourself.
 - Item timing cannot separate agent time from human time. It measures how long an item stayed `in_progress`.
 
 ## Verification

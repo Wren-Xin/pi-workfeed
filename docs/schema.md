@@ -420,7 +420,7 @@ Definitions are normative: a consumer computing a different number MUST name it 
 | **Item duration** | accumulated `in_progress` time; counts model and tool time alike; cannot separate agent work from a human leaving the terminal | `todo.items[].elapsedMs` |
 | **Tokens** | normalized bucket from `usage`; `total` falls back to the sum of parts when the provider omits it or sends `0` | `settle.tokens` |
 | **Digest wall clock** | sum of `settle.taskMs`, so concurrent/serialised tasks are not double-counted as one span | digest `## tasks` header |
-| **Cost** | **not recorded.** A self-hosted OpenAI-compatible endpoint reports `cost: 0`, and a wrong number is worse than no number. Price tokens yourself. | — |
+| **Cost** | **estimates are not surfaced.** A self-hosted endpoint reports `cost: 0`, and many report a per-turn cost object tagged `totalFromProvider: false` — a local figure, not a bill — so no amount is derived from either. Only a numeric cost the host reports is summed. `usage` itself passes through to the log untouched; the digest line states which case the log was in. | `turn.end.usage.cost` |
 
 ## 9. Digest contract
 

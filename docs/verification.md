@@ -262,7 +262,10 @@ reported rather than assumed to be a local mistake.
   user reads does not say "1 failed" about an operation that had nothing to do.
 - **A non-built-in model** needs an entry in `~/.pi/agent/models.json`; without pricing
   there, the host reports zero cost and workfeed passes through what the host reports. That
-  is host configuration, not a workfeed setting.
+  is host configuration, not a workfeed setting. Note the shape: many endpoints hand `cost` as
+  a per-turn **object** tagged `totalFromProvider: false` (a local estimate, not a bill). It
+  reaches the JSONL untouched and the digest admits it as present without surfacing the amount,
+  so a reader is never told "the endpoints reported no usage cost" while one sits in the log.
 - **Project-level `.pi/settings.json` versus `--approve`** is a host trust question. One
   Linux run changed both at once and could not attribute the difference — change one
   variable at a time if a project-level setting looks ignored.

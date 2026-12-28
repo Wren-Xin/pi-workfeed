@@ -240,7 +240,7 @@ A clean session prints exactly `- none recorded` — the section is never silent
 | tool wall time | `tool.end.wallMs` | call → end, includes scheduling; upper bound only |
 | item time | `todo.items[].elapsedMs` | accumulated `in_progress` time; mixes agent and human time |
 | tokens | `turn.end.usage` | provider-reported usage |
-| cost | — | **not recorded**; self-hosted endpoints report 0. Price tokens yourself or say "cost unknown" |
+| cost | `turn.end.usage.cost` | **estimates are not surfaced**: a numeric cost the host reports is summed, a per-turn cost object (`totalFromProvider: false`) is only admitted as present. Price tokens yourself or say "cost unknown" |
 
 If the session has no `settle` yet (still running), say so instead of reporting a partial task
 as complete. A prompt without a settle is the same rule per task: absent from the task table
@@ -320,7 +320,7 @@ shares are robust; a single item's elapsed across sessions is not comparable (an
 3. Branch (03′): name the attribution with the concrete lines supporting it, or "cannot
    determine". Main line: magnitude comparison with its baseline.
 4. Advice as 2–3 concrete, falsifiable changes, and return the final decision to the user.
-5. State what the log does **not** tell you (cost, human idle time, model-side latency,
+5. State what the log does **not** tell you (a priced cost, human idle time, model-side latency,
    whether a lead was actually checked).
 
 Never publish a conclusion that needs data absent from the log without labelling it as a
