@@ -231,6 +231,12 @@ export function aggregate(
 	const modelsSeen: string[] = [];
 	let costTotal = 0;
 	let costSeen = false;
+	// pi hands `usage.cost` as an object on many endpoints — a local estimate tagged
+	// `totalFromProvider: false`. The amount is deliberately never surfaced (an estimate is
+	// not a bill, docs/schema.md §8), but the digest must still admit the log carried one:
+	// claiming "the endpoints reported no usage cost" when a cost object is on disk is the
+	// same absence-vs-zero slip the digest forbids everywhere else.
+	let costEstimateSeen = false;
 	// Compaction is reported, not inferred: a failed compaction leaves no trace in the
 	// task or tool tables, and "nothing in the tables" must not read as "nothing happened".
 	const compaction = {
@@ -310,10 +316,12 @@ export function aggregate(
 					}
 					perTask.set(e.task, p);
 				}
-				const cost = (e.usage as Record<string, number> | undefined)?.cost;
+				const cost = (e.usage as Record<string, number | Record<string, unknown>> | undefined)?.cost;
 				if (typeof cost === "number" && cost > 0) {
 					costTotal += cost;
 					costSeen = true;
+				} else if (cost !== undefined && typeof cost === "object") {
+					costEstimateSeen = true;
 				}
 				break;
 			}
@@ -582,10 +590,14 @@ export function aggregate(
 					},
 				}
 			: {}),
-		...(tasksWithTokens > 0 && !costSeen
-			? { costNote: "cost: not recorded — the endpoints seen reported no usage cost" }
-			: costSeen && costTotal > 0
-				? { costNote: `cost ≈ ${costTotal.toFixed(4)} (sum of reported per-turn usage)` }
+		...(costSeen && costTotal > 0
+			? { costNote: `cost ≈ ${costTotal.toFixed(4)} (sum of reported per-turn usage)` }
+			: tasksWithTokens > 0
+				? {
+						costNote: costEstimateSeen
+							? "cost: not shown — the log carries per-turn cost estimates (a local figure, not a provider bill); the digest does not price tokens"
+							: "cost: not recorded — the endpoints seen reported no usage cost",
+					}
 				: {}),
 		quality: {
 			started: startIds.size,

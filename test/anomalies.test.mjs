@@ -119,6 +119,44 @@ const noIdleMd = buildDigest(aggregate(noIdle.events, {}, noIdle.integrity));
 check("no idle line when tasks are back-to-back (K)", !noIdleMd.includes("session idle"), true);
 
 
+// ---- 2e. cost line states three things, and never lies about the third (B) ----
+// The digest must not claim "the endpoints reported no usage cost" when the log carries a
+// per-turn cost estimate object, and it must not surface the estimated amount either.
+const costLog = (usage) => {
+	const p = parseLogDetailed(
+		[
+			line({ ...base, ts: 1000, t: "session", model: "m", provider: "p" }),
+			line({ ...base, ts: 1100, t: "prompt", chars: 5, model: "m" }),
+			line({ ...base, ts: 1200, t: "turn", phase: "start", turn: 0, model: "m" }),
+			line({
+				...base,
+				ts: 1300,
+				t: "turn",
+				phase: "end",
+				turn: 0,
+				durMs: 1000,
+				outcome: "ok",
+				...(usage === undefined ? {} : { usage }),
+			}),
+			line({ ...base, ts: 1400, t: "settle", taskMs: 400, aborted: false, turns: 1, tools: 0, tokens: { input: 100, output: 50, cacheRead: 0, cacheWrite: 0, total: 150 } }),
+		].join("\n")
+	);
+	return buildDigest(aggregate(p.events, {}, p.integrity));
+};
+
+const estimateMd = costLog({ input: 100, output: 50, cacheRead: 0, cacheWrite: 0, cost: { input: 0.01, output: 0.04, cacheRead: 0, cacheWrite: 0, total: 0.05, totalFromProvider: false } });
+check("an object cost is admitted as present (B)", estimateMd.includes("- cost: not shown — the log carries per-turn cost estimates"), true);
+check("an object cost is NOT called unrecorded (B)", !estimateMd.includes("the endpoints seen reported no usage cost"), true);
+check("the estimated amount never reaches the digest (B)", !estimateMd.includes("0.05"), true);
+
+const absentMd = costLog(undefined);
+check("no cost row still says not recorded (B)", absentMd.includes("- cost: not recorded — the endpoints seen reported no usage cost"), true);
+check("a zero-only cost row is also not surfaced (B)", costLog({ input: 100, output: 50, cost: 0 }).includes("cost: not recorded"), true);
+
+const reportedMd = costLog({ input: 100, output: 50, cost: 0.25 });
+check("a host-reported numeric cost is still summed (B)", reportedMd.includes("- cost ≈ 0.2500 (sum of reported per-turn usage)"), true);
+
+
 // ---- 3. response accounting: fire after the last todo row is ignored ----
 const ignoredOnly = parseLogDetailed([
 	line({ ...base, ts: 1000, t: "session" }),

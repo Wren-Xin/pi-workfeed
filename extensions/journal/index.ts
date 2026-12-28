@@ -468,7 +468,22 @@ export default function (pi: ExtensionAPI) {
 		const e = event as {
 			turnIndex?: number;
 			outcome?: string;
-			message?: { usage?: Record<string, number>; stopReason?: string };
+			message?: {
+				// `usage` is the provider's own object and is passed through unchanged, so it is
+				// not flat numbers: pi attaches `cost` as a per-turn estimate object
+				// (`{total, totalFromProvider:false}`) on many endpoints. Only the token keys are
+				// read here; the rest rides to the log (docs/schema.md §8, §14).
+				usage?: {
+					input?: number;
+					output?: number;
+					cacheRead?: number;
+					cacheWrite?: number;
+					total?: number;
+					totalTokens?: number;
+					cost?: number | Record<string, unknown>;
+				} & Record<string, unknown>;
+				stopReason?: string;
+			};
 			toolResults?: unknown[];
 		};
 		const dur = turnStartTs ? Date.now() - turnStartTs : undefined;
