@@ -157,6 +157,29 @@ const reportedMd = costLog({ input: 100, output: 50, cost: 0.25 });
 check("a host-reported numeric cost is still summed (B)", reportedMd.includes("- cost ≈ 0.2500 (sum of reported per-turn usage)"), true);
 
 
+// ---- 2f. the tools rollup admits that it counts tasks the table omits (A①b) ----
+// One settled task and one killed task: the killed task's calls appear in `## tools` but its
+// row is absent from `## tasks` by design, so without a stated gap the two counts just disagree.
+const orphaned = parseLogDetailed([
+	line({ ...base, task: 1, ts: 1000, t: "session", model: "m", provider: "p" }),
+	line({ ...base, task: 1, ts: 1100, t: "prompt", chars: 5, model: "m" }),
+	line({ ...base, task: 1, ts: 1200, t: "tool", phase: "start", id: "t1", name: "read" }),
+	line({ ...base, task: 1, ts: 1300, t: "tool", phase: "end", id: "t1", name: "read", durMs: 100 }),
+	line({ ...base, task: 1, ts: 1400, t: "settle", taskMs: 400, aborted: false, turns: 1, tools: 1, tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, total: 15 } }),
+	// second prompt never settles; it carries two calls the tasks table will not show
+	line({ ...base, task: 2, ts: 9000, t: "prompt", chars: 5, model: "m" }),
+	line({ ...base, task: 2, ts: 9100, t: "tool", phase: "start", id: "t2", name: "bash" }),
+	line({ ...base, task: 2, ts: 9200, t: "tool", phase: "end", id: "t2", name: "bash", durMs: 200 }),
+	line({ ...base, task: 2, ts: 9300, t: "tool", phase: "start", id: "t3", name: "bash" }),
+	line({ ...base, task: 2, ts: 9400, t: "tool", phase: "end", id: "t3", name: "bash", durMs: 300 }),
+].join("\n"));
+const orphanedMd = buildDigest(aggregate(orphaned.events, {}, orphaned.integrity));
+check("tools section states the unsettled gap (A①b)", orphanedMd.includes("2 of these calls sit in a task with no settle"), true);
+check("the gap is stated as unknown, not zero (A①b)", /no settle[\s\S]*unknown, not zero/.test(orphanedMd), true);
+check("unsettled task stays out of the tasks table (A①b)", !/\| 2 \|/.test(orphanedMd.split("## tools")[0]), true);
+check("a fully settled session prints no gap note (A①b)", !failingMd.includes("sit in"), true);
+
+
 // ---- 3. response accounting: fire after the last todo row is ignored ----
 const ignoredOnly = parseLogDetailed([
 	line({ ...base, ts: 1000, t: "session" }),

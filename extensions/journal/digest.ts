@@ -525,6 +525,21 @@ export function buildDigest(input: DigestInput): string {
 			lines.push(`| ${r.name} | ${r.count} | ${fmtDur(r.total)} | ${fmtDur(avg)} | ${fmtDur(r.max)} | ${r.failed} |`);
 		}
 	}
+	// This rollup counts every recorded call, including calls inside a task that never settled,
+	// while the tasks table omits that task on purpose. Without a line here the two sections
+	// simply disagree and the reader has to diff them against the JSONL to learn why — the same
+	// "state the gap, don't smooth it away" rule the overlap note above already follows.
+	{
+		const settledIdx = new Set(tasks.map((t) => t.index));
+		const orphanCalls = tools.filter((t) => typeof t.task === "number" && !settledIdx.has(t.task)).length;
+		if (orphanCalls > 0) {
+			const open = Math.max(1, input.quality?.unsettled ?? 0);
+			const openLabel = open === 1 ? "a task" : `${open} tasks`;
+			lines.push(
+				`_${orphanCalls} of these calls sit in ${openLabel} with no settle; ${open === 1 ? "that task is" : "those tasks are"} absent from the table above by design (${open === 1 ? "its" : "their"} duration is unknown, not zero), so this section is meant to exceed the per-task sums._`,
+			);
+		}
+	}
 	lines.push("");
 
 	const slow = slowestTools(tools, 5);
