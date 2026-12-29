@@ -171,10 +171,8 @@ export interface DigestInput {
 	pids?: number[];
 	/** wire v3: per-writer time window, ordered by first activity — separates a sequential restart from concurrent writers */
 	writers?: Array<{ pid: number; first: number; last: number }>;
-	/** last failed turn's cause (from the v3 turn.end error rows); present only when a turn errored */
-	errorCause?: string;
-	/** cause of the last aborted turn; used only when no real error turn produced one */
-	abortedCause?: string;
+	/** every distinct failed-turn cause (v3 turn.end rows) with how many turns carried it; absent when no turn failed */
+	errorCauses?: Array<{ cause: string; count: number; aborted: boolean }>;
 	/** session idle estimate (K): wall time between one settled task and the next instruction */
 	idle?: { ms: number; maxMs: number; gaps: number };
 	/** wire v3 checkpoint lifecycle counts; absent when no checkpoint row exists */
@@ -345,8 +343,23 @@ export function buildDigest(input: DigestInput): string {
 		if (errTurns > 0) {
 			const abTurns = tasks.reduce((a, t) => a + (t.abortedTurns ?? 0), 0);
 			const split = abTurns > 0 ? ` (${errTurns - abTurns} error, ${abTurns} aborted)` : "";
-			const cause = input.errorCause ?? input.abortedCause;
-			lines.push(`- error turns: ${errTurns}${split} · ${fmtDur(errMs)} total · ${cause ? `cause: ${clip(cause, 120)}` : "cause on the JSONL turn.end rows"}`);
+			const cs = input.errorCauses ?? [];
+			// Turns that failed without any diagnostic on the row are counted but have no cause to
+			// show; the difference is stated instead of quietly vanishing from the list.
+			const silent = errTurns - cs.reduce((a, c) => a + c.count, 0);
+			const silentLabel = silent > 0 ? `, ${silent} without a recorded cause` : "";
+			// One distinct cause keeps the old wording; several are all listed with counts, because a
+			// single slot used to be overwritten and the earlier failure simply disappeared.
+			const causeLabel =
+				cs.length === 0
+					? "cause on the JSONL turn.end rows"
+					: cs.length === 1
+						? `cause: ${clip(cs[0].cause, 120)}${cs[0].count > 1 ? ` (${cs[0].count}×)` : ""}${silentLabel}`
+						: `causes: ${cs
+								.slice(0, 3)
+								.map((c) => `${c.count}× ${clip(c.cause, 80)}`)
+								.join(", ")}${cs.length > 3 ? ` +${cs.length - 3} more` : ""}${silentLabel}`;
+			lines.push(`- error turns: ${errTurns}${split} · ${fmtDur(errMs)} total · ${causeLabel}`);
 		}
 		if (tasks.length > 0 && (!input.evidence || input.evidence.records.length === 0)) {
 			lines.push("- completion evidence: 0 packages (nothing was submitted; absence is neutral, not a failure)");

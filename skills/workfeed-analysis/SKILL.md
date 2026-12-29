@@ -168,7 +168,7 @@ line is a count from the truth layer — quote it with its source event type:
 
 | Line | Read it as |
 |---|---|
-| `error turns: E/T (P% of turns) · X wall time [· a error, b aborted]` | Failed model turns with their wall time. An aborted turn counts here too (pi attaches the same `turn.end.error` diagnostic to it), so the split suffix names how many were kills/user aborts versus endpoint errors. Drill into the JSONL for the per-turn message instead of guessing from durations. |
+| `error turns: E/T (P% of turns) · X wall time [· a error, b aborted]` | Failed model turns with their wall time. An aborted turn counts here too (pi attaches the same `turn.end.error` diagnostic to it), so the split suffix names kills/user aborts versus endpoint errors. The data-quality twin lists every distinct cause with its count (`causes: 1× …, 2× …`) and flags `N without a recorded cause` when a failed row carried no diagnostic — an earlier failure is never overwritten, so the headline cause is not necessarily the only one. |
 | `task overlap: task a ↔ task b X` | Two processes wrote one file; `sum(taskMs)` double-counts the overlap. v3 envelope `pid` attributes each line to its writer. |
 | `model switches: m1 → m2` | v3 `turn.end.provider` + `turn.start.model` make the switch per-turn attributable. |
 | `concurrent writers: pids …` / `writer restarts: pid A→B (gap …)` | v3 `pid` windows: overlapping windows mean two processes wrote one file (`sum(taskMs)` double-counts); a gap between windows is a sequential restart. |

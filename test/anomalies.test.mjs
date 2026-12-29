@@ -206,8 +206,47 @@ const mixedFails = parseLogDetailed([
 const mixedMd = buildDigest(aggregate(mixedFails.events, {}, mixedFails.integrity));
 check("both failure kinds are counted together (J①)", mixedMd.includes("- error turns: 2/2 (100% of turns) · 1m20s wall time · 1 error, 1 aborted"), true);
 check("wall time includes the aborted turn (J①)", mixedMd.includes("- error turns: 2 (1 error, 1 aborted) · 1m20s total ·"), true);
-check("the endpoint cause keeps the cause slot over a later abort (J①)", mixedMd.includes("cause: timeout: request timed out"), true);
+check("both failure kinds are listed, none overwritten (J①)", mixedMd.includes("causes: 1× timeout: request timed out, 1× failed: Request was aborted"), true);
 check("the tasks table splits the two kinds (J①)", mixedMd.includes("| 2 (1 err, 1 abort) |"), true);
+
+
+// ---- 2h. every distinct failure cause survives, with counts (J②) ----
+// A single cause slot was overwritten by each new error row, so the earlier failure vanished
+// (055: `terminated: read ECONNRESET` lost behind `Connection error.: AggregateError`).
+const causeCase = (turns) => {
+	const rows = [line({ ...base, ts: 1000, t: "session", model: "m", provider: "p" }), line({ ...base, ts: 1100, t: "prompt", chars: 5, model: "m" })];
+	turns.forEach((t, i) => rows.push(line({ ...base, ts: 1200 + i * 100, t: "turn", phase: "end", turn: i, durMs: 1000, outcome: t.outcome, stopReason: t.outcome, error: { class: t.class, message: t.message } })));
+	rows.push(line({ ...base, ts: 9000, t: "settle", taskMs: 8000, aborted: false, turns: turns.length, tools: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }));
+	const p = parseLogDetailed(rows.join("\n"));
+	return buildDigest(aggregate(p.events, {}, p.integrity));
+};
+const fail = (i, message, outcome = "error", class_ = "error") => ({ turn: i, outcome, message, class: class_ });
+
+const twice = causeCase([fail(0, "request timed out"), fail(1, "request timed out")]);
+check("a repeated cause is counted, not duplicated (J②)", twice.includes("- error turns: 2 · 2s total · cause: error: request timed out (2×)"), true);
+
+const thrice = causeCase([fail(0, "Aaa"), fail(1, "Bbb"), fail(2, "Ccc")]);
+check("three distinct causes are all listed (J②)", thrice.includes("causes: 1× error: Aaa, 1× error: Bbb, 1× error: Ccc"), true);
+
+const four = causeCase([fail(0, "Aaa"), fail(1, "Bbb"), fail(2, "Ccc"), fail(3, "Ddd")]);
+check("a long cause list is capped with a stated remainder (J②)", four.includes("+1 more"), true);
+check("the cap does not claim the dropped ones away (J②)", four.includes("error turns: 4"), true);
+
+const abortFirst = causeCase([{ turn: 0, outcome: "aborted", message: "Request was aborted", class: "failed" }, { turn: 1, outcome: "error", message: "request timed out", class: "timeout" }]);
+check("a real failure leads the list even when it came later (J②)", abortFirst.includes("causes: 1× timeout: request timed out, 1× failed: Request was aborted"), true);
+
+
+// a failed turn that carries no diagnostic must still be accounted for, not silently missing
+const noDiagRows = [
+	line({ ...base, ts: 1000, t: "session", model: "m", provider: "p" }),
+	line({ ...base, ts: 1100, t: "prompt", chars: 5, model: "m" }),
+	line({ ...base, ts: 1200, t: "turn", phase: "end", turn: 0, durMs: 1000, outcome: "error", stopReason: "error", error: { class: "error", message: "boom" } }),
+	line({ ...base, ts: 1300, t: "turn", phase: "end", turn: 1, durMs: 1000, outcome: "error", stopReason: "error" }),
+	line({ ...base, ts: 9000, t: "settle", taskMs: 8000, aborted: false, turns: 2, tools: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }),
+];
+const np = parseLogDetailed(noDiagRows.join("\n"));
+const noDiagMd = buildDigest(aggregate(np.events, {}, np.integrity));
+check("a failed turn with no diagnostic is counted but flagged (J②)", noDiagMd.includes("cause: error: boom, 1 without a recorded cause"), true);
 
 
 // ---- 3. response accounting: fire after the last todo row is ignored ----

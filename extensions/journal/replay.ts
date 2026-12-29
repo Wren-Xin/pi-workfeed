@@ -268,8 +268,10 @@ export function aggregate(
 	let lastEvidenceFailedReason: string | undefined;
 	// v3 turn.end rows carry an error {class, message}; the digest was wrongly
 	// claiming "cause not recorded by the wire". Keep the last failed turn's cause.
-	let errorCause: string | undefined;
-	let abortedCause: string | undefined;
+	// Every distinct failed-turn cause with how often it fired. A single slot used to be
+	// overwritten by each new error, so a session that failed twice for two reasons reported
+	// only the last one (055: `terminated: read ECONNRESET` vanished behind `ECONNREFUSED`).
+	const causeAgg = new Map<string, { count: number; aborted: boolean; first: number }>();
 
 	for (const e of events) {
 		if (typeof e.pid === "number") {
@@ -321,11 +323,11 @@ export function aggregate(
 						p.errorMs += typeof e.durMs === "number" ? e.durMs : 0;
 						if (e.outcome === "aborted") p.abortedTurns += 1;
 						if (diag !== undefined) {
-							// A real error keeps the headline cause slot; an abort that merely follows
-							// it must not push the useful message off the line. Aborts alone: report
-							// the abort.
-							if (e.outcome === "error") errorCause = diag;
-							else abortedCause = diag;
+							const rec = causeAgg.get(diag) ?? { count: 0, aborted: e.outcome === "aborted", first: typeof e.ts === "number" ? e.ts : 0 };
+							rec.count += 1;
+							// The same text arriving as a real error outranks an abort of the same words.
+							if (e.outcome === "error") rec.aborted = false;
+							causeAgg.set(diag, rec);
 						}
 					}
 					perTask.set(e.task, p);
@@ -577,8 +579,15 @@ export function aggregate(
 						.sort((a, b) => a.first - b.first),
 				}
 			: {}),
-		...(errorCause ? { errorCause } : {}),
-		...(abortedCause ? { abortedCause } : {}),
+		...(causeAgg.size > 0
+			? {
+					errorCauses: [...causeAgg.entries()]
+						.map(([cause, v]) => ({ cause, count: v.count, aborted: v.aborted }))
+						// Endpoint failures lead, then frequency, then first appearance: an abort
+						// that trails a real timeout must not bury it, but it must not disappear either.
+						.sort((a, b) => Number(a.aborted) - Number(b.aborted) || b.count - a.count),
+				}
+			: {}),
 		...(idleGaps > 0 ? { idle: { ms: idleMs, maxMs: idleMaxMs, gaps: idleGaps } } : {}),
 		...(checkpointCounts.fire > 0 || checkpointCounts.create > 0
 			? { checkpoints: { ...checkpointCounts, fires: checkpointFires, todoRowTs } }
