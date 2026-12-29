@@ -241,6 +241,10 @@ export function aggregate(
 	// one seen on a session or turn.end row.
 	const switches: Array<{ ts: number; model: string; provider?: string }> = [];
 	let lastTurnModel: string | undefined;
+	// Providers seen in order. A `/model` to another endpoint changes the provider too, and the
+	// header printed a single one — so a session that ran half on a self-hosted endpoint and half
+	// on a billed one looked like it had one cost source.
+	const providersSeen: string[] = [];
 	let costTotal = 0;
 	let costSeen = false;
 	// pi hands `usage.cost` as an object on many endpoints — a local estimate tagged
@@ -313,7 +317,10 @@ export function aggregate(
 		switch (e.t) {
 			case "session":
 				if (typeof e.model === "string") model = e.model;
-				if (typeof e.provider === "string") provider = e.provider;
+					if (typeof e.provider === "string") {
+						provider = e.provider;
+						if (!providersSeen.includes(e.provider)) providersSeen.push(e.provider);
+					}
 					if (typeof e.cwd === "string") cwd = e.cwd;
 					if (typeof e.sessionFile === "string" && e.sessionFile && sessionFile === undefined) {
 						// Collapse the home prefix to `~` — the house style for these paths (see the header
@@ -354,6 +361,10 @@ export function aggregate(
 					break;
 				}
 				if (e.phase !== "end") break;
+				// turn.end names the provider that actually answered. A `/model` to another endpoint
+				// shows up here before any new session row, so the provider list would otherwise
+				// report one cost source for a session that used two.
+				if (typeof e.provider === "string" && !providersSeen.includes(e.provider)) providersSeen.push(e.provider);
 				if (typeof e.task === "number") {
 					const p = perTask.get(e.task) ?? { turnMs: 0, errorTurns: 0, abortedTurns: 0, errorMs: 0 };
 					p.turnMs += typeof e.durMs === "number" ? e.durMs : 0;
@@ -662,6 +673,7 @@ export function aggregate(
 		provider,
 		...(modelsSeen.length > 1 ? { modelsSeen } : {}),
 		...(switches.length > 0 ? { switches } : {}),
+		...(providersSeen.length > 1 ? { providersSeen } : {}),
 		cwd,
 		...(sessionFile ? { sessionFile } : {}),
 		events: events.length,

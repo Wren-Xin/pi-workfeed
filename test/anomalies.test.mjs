@@ -320,6 +320,27 @@ const ckptAllMd = buildDigest(aggregate(ckptAllHit.events, {}, ckptAllHit.integr
 check("a fully working declaration adds no note (F)", !ckptAllMd.includes("declared"), true);
 
 
+// ---- 2l. one event, one line: restart ↔ model switch ↔ providers (L) ----
+const linked = parseLogDetailed([
+	line({ ...base, pid: 1, ts: 1000, t: "session", model: "alpha", provider: "provA" }),
+	line({ ...base, pid: 1, ts: 1100, t: "prompt", chars: 5, model: "alpha" }),
+	line({ ...base, pid: 1, ts: 1200, t: "turn", phase: "start", turn: 0, model: "alpha" }),
+	line({ ...base, pid: 1, ts: 1300, t: "turn", phase: "end", turn: 0, durMs: 100, outcome: "ok", provider: "provA" }),
+	line({ ...base, pid: 1, ts: 1400, t: "settle", taskMs: 400, aborted: false, turns: 1, tools: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }),
+	// a restart after a long gap, then the model (and endpoint) changes just after resuming
+	line({ ...base, pid: 2, ts: 200000, t: "session", reason: "resume", model: "alpha", provider: "provA" }),
+	line({ ...base, pid: 2, ts: 201000, t: "turn", phase: "start", turn: 0, model: "beta" }),
+	line({ ...base, pid: 2, ts: 202000, t: "turn", phase: "end", turn: 0, durMs: 1000, outcome: "ok", provider: "provB" }),
+	line({ ...base, pid: 2, ts: 203000, t: "settle", taskMs: 3000, aborted: false, turns: 1, tools: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }),
+].join("\n"));
+const linkedMd = buildDigest(aggregate(linked.events, {}, linked.integrity));
+check("the restart line names the switch that followed it (L)", linkedMd.includes("model → beta just after the restart"), true);
+check("switch times are shown so events can be joined (L)", /- model switches: alpha → beta \(at \d\d:\d\d:\d\dZ\)/.test(linkedMd), true);
+check("a second endpoint surfaces in the header (057-C13)", linkedMd.includes("- providers: provA → provB"), true);
+check("a single-provider session prints no providers line (057-C13)", !busyMd.includes("- providers:"), true);
+check("a session with no switch gets no restart tail (L)", !idledMd.includes("just after the restart"), true);
+
+
 // ---- 3. response accounting: fire after the last todo row is ignored ----
 const ignoredOnly = parseLogDetailed([
 	line({ ...base, ts: 1000, t: "session" }),

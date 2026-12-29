@@ -151,6 +151,8 @@ export interface DigestInput {
 	modelsSeen?: string[];
 	/** when each switch happened (turn.start rows); the substrate for tying a restart or an aborted turn to a model change */
 	switches?: Array<{ ts: number; model: string; provider?: string }>;
+	/** providers that actually answered, in first-seen order; absent when there was only one */
+	providersSeen?: string[];
 	cwd: string;
 	/** pi session file, home-collapsed to `~` by the reader; absent when the log has no such row */
 	sessionFile?: string;
@@ -331,6 +333,11 @@ export function buildDigest(input: DigestInput): string {
 	} else {
 		lines.push(`- model: ${input.model ?? "?"}${input.provider ? ` (${input.provider})` : ""}`);
 	}
+	// A model chain is not a cost chain: two models can share one endpoint, and one session can
+	// answer from a self-hosted box and a billed API. Name the providers when more than one answered.
+	if (input.providersSeen && input.providersSeen.length > 1) {
+		lines.push(`- providers: ${input.providersSeen.join(" → ")}`);
+	}
 	lines.push(`- cwd: ${input.cwd}`);
 	if (input.sessionFile) lines.push(`- session file: ${input.sessionFile}`);
 	lines.push(`- events: ${input.events}`);
@@ -453,7 +460,11 @@ export function buildDigest(input: DigestInput): string {
 			anomalyLines.push(`- task overlap: ${pairs} (two processes wrote one file — see pid attribution)`);
 		}
 		if (input.modelsSeen && input.modelsSeen.length > 1) {
-			anomalyLines.push(`- model switches: ${input.modelsSeen.join(" → ")}`);
+			// Times, not just names: a switch is usually the moment something broke, and without a
+			// clock the reader cannot tell whether the restart, the abort and the switch are one
+			// event or three.
+			const at = (input.switches ?? []).map((s) => new Date(s.ts).toISOString().slice(11, 19) + "Z").join(", ");
+			anomalyLines.push(`- model switches: ${input.modelsSeen.join(" → ")}${at ? ` (at ${at})` : ""}`);
 		}
 		if (input.writers && input.writers.length > 1) {
 			// Distinguish the two shapes the old single line conflated: pids that ran
@@ -468,7 +479,16 @@ export function buildDigest(input: DigestInput): string {
 				}
 			}
 			if (sequential) {
-				const parts = w.slice(1).map((b, i) => `pid ${w[i].pid}→${b.pid} at ${new Date(b.first).toISOString().slice(11, 19)}Z (gap ${fmtDur(b.first - w[i].last)})`);
+				// Tie the two events that usually come together: a restart is often followed (or
+				// preceded) by a /model change while the user recovers from a hang. Saying it on the
+				// restart line saves the reader from cross-reading two lines by hand.
+				const parts = w.slice(1).map((b, i) => {
+					const from = w[i].last;
+					const to = b.first + 60_000;
+					const sw = (input.switches ?? []).find((s) => s.ts >= from && s.ts <= to);
+					const tail = sw ? ` — model → ${sw.model} ${sw.ts <= b.first ? "at" : "just after"} the restart` : "";
+					return `pid ${w[i].pid}→${b.pid} at ${new Date(b.first).toISOString().slice(11, 19)}Z (gap ${fmtDur(b.first - w[i].last)})${tail}`;
+				});
 				anomalyLines.push(`- writer restarts: ${parts.join("; ")}`);
 			} else {
 				anomalyLines.push(`- concurrent writers: pids ${w.map((x) => x.pid).join(", ")} wrote overlapping windows (do not sum durations)`);
