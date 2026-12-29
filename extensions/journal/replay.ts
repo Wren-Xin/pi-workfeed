@@ -263,7 +263,12 @@ export function aggregate(
 	const lastStatusById = new Map<number, string>();
 	// A4-b: per-work-item file footprint, read-only, from `args` on tool START rows. Counts track
 	// every file-tool call even when no path survived, so a redacted session shows "未采集".
-	const filesAgg = new Map<number, { writes: Map<string, number>; reads: Map<string, number>; writeCalls: number; readCalls: number }>();
+	const filesAgg = new Map<number, { writes: Map<string, number>; reads: Map<string, number>; failed: Map<string, number>; writeCalls: number; readCalls: number }>();
+	// A path is only on the START row while the outcome is only on the END row, so a write is
+	// tentatively folded at start and demoted when its end row reports failure. Calls whose end
+	// row never arrives (killed mid-write) stay in `writes` — their outcome is unproven, and
+	// silently dropping them would be the same absence-as-zero error in the other direction.
+	const pendingWrites = new Map<string, { bucket: number; path: string }>();
 	let evidenceFailed = 0;
 	let lastEvidenceFailedReason: string | undefined;
 	// v3 turn.end rows carry an error {class, message}; the digest was wrongly
@@ -354,7 +359,7 @@ export function aggregate(
 						const bucket = typeof e.item === "number" ? e.item : 0;
 						const rec =
 							filesAgg.get(bucket) ??
-							({ writes: new Map<string, number>(), reads: new Map<string, number>(), writeCalls: 0, readCalls: 0 } as { writes: Map<string, number>; reads: Map<string, number>; writeCalls: number; readCalls: number });
+							({ writes: new Map<string, number>(), reads: new Map<string, number>(), failed: new Map<string, number>(), writeCalls: 0, readCalls: 0 } as { writes: Map<string, number>; reads: Map<string, number>; failed: Map<string, number>; writeCalls: number; readCalls: number });
 						if (isWrite) rec.writeCalls += 1;
 						else rec.readCalls += 1;
 						const args = e.args as { path?: unknown } | undefined;
@@ -362,6 +367,7 @@ export function aggregate(
 						if (path) {
 							const m = isWrite ? rec.writes : rec.reads;
 							m.set(path, (m.get(path) ?? 0) + 1);
+							if (isWrite) pendingWrites.set(String(e.id ?? ""), { bucket, path });
 						}
 						filesAgg.set(bucket, rec);
 					}
@@ -369,6 +375,24 @@ export function aggregate(
 				}
 				if (e.phase !== "end") break;
 				endIds.add(String(e.id ?? ""));
+				// Demote a tentatively-folded write whose end row reports failure: the file was
+				// attempted, not changed. It is moved to `failed` rather than erased, so the attempt
+				// stays visible and the call count keeps adding up.
+				{
+					const pw = pendingWrites.get(String(e.id ?? ""));
+					if (pw !== undefined) {
+						pendingWrites.delete(String(e.id ?? ""));
+						if (e.isError) {
+							const rec = filesAgg.get(pw.bucket);
+							if (rec) {
+								const left = (rec.writes.get(pw.path) ?? 0) - 1;
+								if (left > 0) rec.writes.set(pw.path, left);
+								else rec.writes.delete(pw.path);
+								rec.failed.set(pw.path, (rec.failed.get(pw.path) ?? 0) + 1);
+							}
+						}
+					}
+				}
 				const outText = typeof e.out === "string" ? e.out : "";
 				// For a failed command the first line is often not where the reason
 				// lives (chained commands, test summary at the tail) — capture the last
@@ -591,6 +615,7 @@ export function aggregate(
 							item,
 							writes: [...a.writes.entries()].map(([path, count]) => ({ path, count })),
 							reads: [...a.reads.entries()].map(([path, count]) => ({ path, count })),
+							failed: [...a.failed.entries()].map(([path, count]) => ({ path, count })),
 							writeCalls: a.writeCalls,
 							readCalls: a.readCalls,
 						}),

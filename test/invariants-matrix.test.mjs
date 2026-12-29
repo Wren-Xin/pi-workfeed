@@ -222,6 +222,27 @@ check("J-7 (A4-b) a bash call never becomes a file entry", a4bagg.filesByItem?.s
 check("J-7 (A4-b) the cwd prefix is stripped in the rendered path", a4bmd.includes("~src/a.ts×2"), true);
 check("J-7 (A4-b) files section is rendered", a4bmd.includes("## files by item"), true);
 
+// J-7b: a failed write is demoted to `!path`, not counted as a change; an unfinished one stays
+// listed because its outcome is unproven rather than failed.
+const a4d = [
+	{ v: 3, ts: 1, sid: "a4d", task: 1, t: "session", pid: 1, cwd: "/repo" },
+	{ v: 3, ts: 2, sid: "a4d", task: 1, item: 9, t: "todo", rev: 1, pid: 1, items: [{ id: 9, status: "in_progress", elapsedMs: 0, text: "z" }] },
+	{ v: 3, ts: 3, sid: "a4d", task: 1, item: 9, t: "tool", phase: "start", id: "f1", name: "edit", pid: 1, args: { path: "/repo/src/bad.ts" } },
+	{ v: 3, ts: 4, sid: "a4d", task: 1, item: 9, t: "tool", phase: "end", id: "f1", name: "edit", pid: 1, isError: true, durMs: 10 },
+	{ v: 3, ts: 5, sid: "a4d", task: 1, item: 9, t: "tool", phase: "start", id: "s1", name: "write", pid: 1, args: { path: "/repo/src/good.ts" } },
+	{ v: 3, ts: 6, sid: "a4d", task: 1, item: 9, t: "tool", phase: "end", id: "s1", name: "write", pid: 1, isError: false, durMs: 10 },
+	{ v: 3, ts: 7, sid: "a4d", task: 1, item: 9, t: "tool", phase: "start", id: "u1", name: "edit", pid: 1, args: { path: "/repo/src/killed.ts" } }, // no end row
+];
+const a4dagg = aggregate(a4d, { cwd: "/repo" }, undefined);
+const f9 = a4dagg.filesByItem?.find((f) => f.item === 9);
+check("J-7b (A4-b) a failed write leaves the writes bucket", f9?.writes.map((w) => w.path), ["/repo/src/good.ts", "/repo/src/killed.ts"]);
+check("J-7b (A4-b) the failed write lands in the failed bucket", f9?.failed.map((w) => w.path), ["/repo/src/bad.ts"]);
+check("J-7b (A4-b) every write call is still counted once", [f9?.writeCalls, f9?.writes.length, f9?.failed.length], [3, 2, 1]);
+const a4dmd = buildDigest(a4dagg);
+check("J-7b (A4-b) the failed path renders with the ! mark", a4dmd.includes("!src/bad.ts"), true);
+check("J-7b (A4-b) successful and unproven paths still render", a4dmd.includes("+src/good.ts") && a4dmd.includes("+src/killed.ts"), true);
+check("J-7b (A4-b) demotion does not invent a 'not collected' remainder", !/w not collected/.test(a4dmd), true);
+
 const a4cev = [
 	{ v: 3, ts: 1, sid: "a4c", task: 1, t: "session", pid: 1, cwd: "/repo" },
 	{ v: 3, ts: 2, sid: "a4c", task: 1, item: 7, t: "todo", rev: 1, pid: 1, items: [{ id: 7, status: "in_progress", elapsedMs: 0, text: "y" }] },

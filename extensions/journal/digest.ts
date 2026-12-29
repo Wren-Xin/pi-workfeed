@@ -89,6 +89,8 @@ export interface ItemFiles {
 	item: number;
 	writes: Array<{ path: string; count: number }>;
 	reads: Array<{ path: string; count: number }>;
+	/** write/edit calls whose end row reported failure: attempted on this path, not changed */
+	failed: Array<{ path: string; count: number }>;
 	writeCalls: number;
 	readCalls: number;
 }
@@ -686,8 +688,10 @@ export function buildDigest(input: DigestInput): string {
 	// paths are made relative to the session cwd when they fall under it, repeated calls fold to
 	// "×N", the first 5 write and 5 read paths per item are listed (writes first), and a call
 	// whose args were not recorded is shown as "未采集" rather than dropped — absence of a path is
-	// a recording policy, not "no file was touched". This surfaces captured data only; it adds no
-	// way to edit or reconstruct what was not written.
+	// a recording policy, not "no file was touched". Marks: `+` write, `~` read, `!` a write that
+	// its END row reported as failed (attempted, not changed — the path lives only on the start
+	// row, so the outcome can only be reconciled when the end row arrives). This surfaces captured
+	// data only; it adds no way to edit or reconstruct what was not written.
 	const filesByItem = input.filesByItem ?? [];
 	if (filesByItem.length > 0) {
 		const cwd = (input.cwd || "").replace(/[\\/]+$/, "");
@@ -708,10 +712,12 @@ export function buildDigest(input: DigestInput): string {
 			const label = fi.item === 0 ? "_(unattributed)_" : `#${fi.item}`;
 			const knownW = fi.writes.reduce((a, x) => a + x.count, 0);
 			const knownR = fi.reads.reduce((a, x) => a + x.count, 0);
-			const missW = Math.max(0, fi.writeCalls - knownW);
+			const knownF = (fi.failed ?? []).reduce((a, x) => a + x.count, 0);
+			const missW = Math.max(0, fi.writeCalls - knownW - knownF);
 			const missR = Math.max(0, fi.readCalls - knownR);
 			const parts = [
 				...cap(fi.writes.map((w) => ({ path: rel(w.path), count: w.count })), "+", " w)"),
+				...cap((fi.failed ?? []).map((w) => ({ path: rel(w.path), count: w.count })), "!", " failed w)"),
 				...cap(fi.reads.map((r) => ({ path: rel(r.path), count: r.count })), "~", " r)"),
 			];
 			if (missW > 0) parts.push(`_(w not collected ${missW})_`);
