@@ -267,6 +267,14 @@ export function aggregate(
 	// (their time windows overlap). Derived from pid+ts already on every v3 line.
 	const pidRanges = new Map<number, { first: number; last: number }>();
 	const checkpointFires: Array<{ trigger?: string; itemId?: number; ts: number; task?: number }> = [];
+	// Since 0.4 every tracked item must declare a boundary signal, but nothing told the model
+	// whether its declaration ever worked. These track the declared signals per item, which items
+	// actually fired by signal, and which were deactivated without ever firing — enough to say
+	// "7 declared, 2 matched" instead of leaving a bad signal invisible.
+	const ckptDeclared = new Map<number, string>();
+	const ckptKinds = new Map<string, number>();
+	const ckptSignalFired = new Set<number>();
+	const ckptDeactivated = new Set<number>();
 	const checkpointCounts = { create: 0, modify: 0, deactivate: 0, fire: 0, rearm: 0 };
 	const todoRowTs: number[] = [];
 	// A4-a: status-move fold, read-only, from the todo snapshots. An item enters at "pending";
@@ -510,13 +518,32 @@ export function aggregate(
 			case "checkpoint": {
 				const op = String((e as { op?: string }).op ?? "");
 				if (op in checkpointCounts) checkpointCounts[op as keyof typeof checkpointCounts] += 1;
+				const cid = typeof e.item === "number" ? e.item : (e as { itemId?: number }).itemId;
+				if (op === "deactivate" && typeof cid === "number") ckptDeactivated.add(cid);
+				const sig = (e as { signal?: { kind?: string; value?: string } }).signal;
+				if ((op === "create" || op === "modify") && typeof cid === "number" && typeof sig?.kind === "string") {
+					const key = `${sig.kind}:${typeof sig.value === "string" ? sig.value.slice(0, 40) : "?"}`;
+					const prev = ckptDeclared.get(cid);
+					if (prev === undefined) {
+						ckptDeclared.set(cid, key);
+						ckptKinds.set(sig.kind, (ckptKinds.get(sig.kind) ?? 0) + 1);
+					} else if (prev !== key) {
+						// re-declared to a different boundary: the item counts once, under its latest kind
+						const oldKind = prev.slice(0, prev.indexOf(":"));
+						ckptKinds.set(oldKind, Math.max(0, (ckptKinds.get(oldKind) ?? 1) - 1));
+						ckptDeclared.set(cid, key);
+						ckptKinds.set(sig.kind, (ckptKinds.get(sig.kind) ?? 0) + 1);
+					}
+				}
 				if (op === "fire") {
+					const trig = (e as { trigger?: string }).trigger;
 					checkpointFires.push({
-						trigger: (e as { trigger?: string }).trigger,
+						trigger: trig,
 						itemId: typeof e.item === "number" ? e.item : typeof (e as { itemId?: number }).itemId === "number" ? (e as { itemId?: number }).itemId : undefined,
 						ts: e.ts ?? 0,
 						task: typeof e.task === "number" ? e.task : undefined,
 					});
+					if (trig === "signal" && typeof cid === "number") ckptSignalFired.add(cid);
 				}
 				break;
 			}
@@ -677,7 +704,17 @@ export function aggregate(
 			: {}),
 		...(idleGaps > 0 ? { idle: { ms: idleMs, maxMs: idleMaxMs, gaps: idleGaps, ...(busyGaps > 0 ? { busyGaps, busyMs } : {}) } } : {}),
 		...(checkpointCounts.fire > 0 || checkpointCounts.create > 0
-			? { checkpoints: { ...checkpointCounts, fires: checkpointFires, todoRowTs } }
+			? {
+					checkpoints: {
+						...checkpointCounts,
+						fires: checkpointFires,
+						todoRowTs,
+						declared: ckptDeclared.size,
+						kinds: [...ckptKinds.entries()].filter(([, n]) => n > 0).map(([kind, n]) => ({ kind, n })),
+						signalMatched: ckptSignalFired.size,
+						deactivatedNeverFired: [...ckptDeactivated].filter((id) => !ckptSignalFired.has(id)).length,
+					},
+				}
 			: {}),
 		...(evidenceFailed > 0 ? { evidenceFailed: { count: evidenceFailed, lastReason: lastEvidenceFailedReason } } : {}),
 		...(evidenceRecords.length > 0

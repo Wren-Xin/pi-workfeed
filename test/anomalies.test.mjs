@@ -292,6 +292,34 @@ check("a path outside home is printed as recorded (D13)", elsewhere.includes("- 
 check("no session file row means no header line (D13)", !headerCase(undefined).includes("- session file"), true);
 
 
+// ---- 2k. a declared boundary that never worked is visible (F: 066-2 / 067-1) ----
+const ckptRows = [
+	line({ ...base, ts: 1000, t: "session", model: "m", provider: "p" }),
+	line({ ...base, ts: 1100, t: "prompt", chars: 5, model: "m" }),
+	line({ ...base, ts: 1150, t: "checkpoint", op: "create", itemId: 1, signal: { kind: "tool", value: "edit" }, fallback: 3 }),
+	line({ ...base, ts: 1160, t: "checkpoint", op: "create", itemId: 2, signal: { kind: "command", value: "pytest -q" }, fallback: 3 }),
+	line({ ...base, ts: 1200, t: "checkpoint", op: "fire", itemId: 1, trigger: "signal", rounds: 1, elapsedMs: 100 }),
+	line({ ...base, ts: 1300, t: "checkpoint", op: "deactivate", itemId: 2 }),
+	line({ ...base, ts: 1400, t: "settle", taskMs: 400, aborted: false, turns: 1, tools: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }),
+];
+const cp = parseLogDetailed(ckptRows.join("\n"));
+const ckptMd = buildDigest(aggregate(cp.events, {}, cp.integrity));
+check("unreached boundary declarations are counted (066-2)", ckptMd.includes("signals 2 declared (tool 1, command 1), 1 reached"), true);
+check("a deactivated watch that never fired is named (067-1)", ckptMd.includes("1 deactivated without firing"), true);
+check("the existing checkpoint prefix is unchanged (F)", /- checkpoints: 2 created, 0 re-armed, 1 deactivated; fired 1 \(signal 1, turns 0\), responded 0, ignored 1/.test(ckptMd), true);
+
+// every declared signal reached its edge → no extra note, the line stays as quiet as before
+const ckptAllHit = parseLogDetailed([
+	line({ ...base, ts: 1000, t: "session", model: "m", provider: "p" }),
+	line({ ...base, ts: 1100, t: "prompt", chars: 5, model: "m" }),
+	line({ ...base, ts: 1150, t: "checkpoint", op: "create", itemId: 1, signal: { kind: "tool", value: "edit" }, fallback: 3 }),
+	line({ ...base, ts: 1200, t: "checkpoint", op: "fire", itemId: 1, trigger: "signal", rounds: 1, elapsedMs: 100 }),
+	line({ ...base, ts: 1400, t: "settle", taskMs: 400, aborted: false, turns: 1, tools: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }),
+].join("\n"));
+const ckptAllMd = buildDigest(aggregate(ckptAllHit.events, {}, ckptAllHit.integrity));
+check("a fully working declaration adds no note (F)", !ckptAllMd.includes("declared"), true);
+
+
 // ---- 3. response accounting: fire after the last todo row is ignored ----
 const ignoredOnly = parseLogDetailed([
 	line({ ...base, ts: 1000, t: "session" }),

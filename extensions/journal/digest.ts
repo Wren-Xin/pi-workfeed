@@ -192,6 +192,12 @@ export interface DigestInput {
 		fires: Array<{ trigger?: string; itemId?: number; ts: number; task?: number }>;
 		/** timestamps of every todo row, for fire→update response accounting */
 		todoRowTs: number[];
+		/** 0.4 feedback loop: distinct items that declared a boundary signal, and how many were ever reached by that signal */
+		declared?: number;
+		kinds?: Array<{ kind: string; n: number }>;
+		signalMatched?: number;
+		/** deactivated items whose signal never fired at all — a boundary that was declared but unreachable */
+		deactivatedNeverFired?: number;
 	};
 	/** wire v3 completions that failed to persist; absent when none */
 	evidenceFailed?: { count: number; lastReason?: string };
@@ -496,8 +502,17 @@ export function buildDigest(input: DigestInput): string {
 			}
 			const ignored = c.fire - responded;
 			const trig = sig + turns + time > 0 ? ` (signal ${sig}, turns ${turns}${time > 0 ? `, time ${time}` : ""})` : "";
+			// 0.4 made the boundary signal mandatory but gave no feedback on whether it ever worked:
+			// a declared signal naming a tool that never runs looks identical to one that simply was
+			// not reached. Say which it is, and only when there is something to say.
+			const declared = c.declared ?? 0;
+			const matched = c.signalMatched ?? 0;
+			const kindNote = (c.kinds ?? []).filter((k) => k.n > 0).map((k) => `${k.kind} ${k.n}`).join(", ");
+			const declaredNote = declared > 0 && matched < declared ? ` · signals ${declared} declared${kindNote ? ` (${kindNote})` : ""}, ${matched} reached` : "";
+			const neverFired = c.deactivatedNeverFired ?? 0;
+			const neverNote = neverFired > 0 ? ` · ${neverFired} deactivated without firing` : "";
 			anomalyLines.push(
-				`- checkpoints: ${c.create} created, ${c.rearm} re-armed, ${c.deactivate} deactivated; fired ${c.fire}${trig}, responded ${responded}, ignored ${ignored}`,
+				`- checkpoints: ${c.create} created, ${c.rearm} re-armed, ${c.deactivate} deactivated; fired ${c.fire}${trig}, responded ${responded}, ignored ${ignored}${declaredNote}${neverNote}`,
 			);
 		}
 		if (input.evidenceFailed) {
