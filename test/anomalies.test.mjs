@@ -249,6 +249,24 @@ const noDiagMd = buildDigest(aggregate(np.events, {}, np.integrity));
 check("a failed turn with no diagnostic is counted but flagged (J②)", noDiagMd.includes("cause: error: boom, 1 without a recorded cause"), true);
 
 
+// ---- 2i. a gap that holds an unsettled task's activity is not proven idle (I+) ----
+const busyGap = parseLogDetailed([
+	line({ ...base, ts: 1000, t: "session", model: "m", provider: "p" }),
+	line({ ...base, task: 1, ts: 1000, t: "prompt", chars: 5, model: "m" }),
+	line({ ...base, task: 1, ts: 1500, t: "settle", taskMs: 500, aborted: false, turns: 1, tools: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }),
+	// task 2 starts inside the waiting window and never settles (killed / still open)
+	line({ ...base, task: 2, ts: 5000, t: "prompt", chars: 5, model: "m" }),
+	line({ ...base, task: 2, ts: 5300, t: "turn", phase: "end", turn: 0, durMs: 300, outcome: "ok" }),
+	line({ ...base, task: 3, ts: 10000, t: "prompt", chars: 5, model: "m" }),
+	line({ ...base, task: 3, ts: 10500, t: "settle", taskMs: 500, aborted: false, turns: 1, tools: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }),
+].join("\n"));
+const busyGapMd = buildDigest(aggregate(busyGap.events, {}, busyGap.integrity));
+check("the measured idle number does not drift (I+)", busyGapMd.includes("- session idle: 8.5s across 1 gap between settled tasks (max 8.5s)"), true);
+check("busy content inside the gap is stated, not asserted idle (I+)", busyGapMd.includes("one gap contains activity of a task with no settle (≈300ms)"), true);
+check("the line no longer claims not working when it holds work (I+)", !/session idle[^\n]*not working/.test(busyGapMd), true);
+check("a genuinely empty gap keeps the old wording (I+)", idledMd.includes("the agent had finished and waited for the next instruction, not working"), true);
+
+
 // ---- 3. response accounting: fire after the last todo row is ignored ----
 const ignoredOnly = parseLogDetailed([
 	line({ ...base, ts: 1000, t: "session" }),

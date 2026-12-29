@@ -173,8 +173,8 @@ export interface DigestInput {
 	writers?: Array<{ pid: number; first: number; last: number }>;
 	/** every distinct failed-turn cause (v3 turn.end rows) with how many turns carried it; absent when no turn failed */
 	errorCauses?: Array<{ cause: string; count: number; aborted: boolean }>;
-	/** session idle estimate (K): wall time between one settled task and the next instruction */
-	idle?: { ms: number; maxMs: number; gaps: number };
+	/** session idle estimate (K): wall time between one settled task and the next instruction; `busyGaps`/`busyMs` say how much of that window was actually taken by a task that never settled */
+	idle?: { ms: number; maxMs: number; gaps: number; busyGaps?: number; busyMs?: number };
 	/** wire v3 checkpoint lifecycle counts; absent when no checkpoint row exists */
 	checkpoints?: {
 		create: number;
@@ -371,8 +371,12 @@ export function buildDigest(input: DigestInput): string {
 			);
 		}
 		if (input.idle && input.idle.gaps > 0) {
+			const busy = input.idle.busyGaps ?? 0;
 			lines.push(
-				`- session idle: ${fmtDur(input.idle.ms)} across ${input.idle.gaps} gap${input.idle.gaps === 1 ? "" : "s"} between settled tasks (max ${fmtDur(input.idle.maxMs)}) — the agent had finished and waited for the next instruction, not working`,
+				`- session idle: ${fmtDur(input.idle.ms)} across ${input.idle.gaps} gap${input.idle.gaps === 1 ? "" : "s"} between settled tasks (max ${fmtDur(input.idle.maxMs)})` +
+					(busy > 0
+						? ` — ${busy === 1 ? "one gap contains" : `${busy} gaps contain`} activity of a task with no settle (≈${fmtDur(input.idle.busyMs ?? 0)}), so this window is waiting with unfinished work inside it, not proven idle`
+						: " — the agent had finished and waited for the next instruction, not working"),
 			);
 		}
 		// A failed or aborted compaction is invisible in the tables: no task or tool row

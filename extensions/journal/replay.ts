@@ -526,15 +526,42 @@ export function aggregate(
 	// next instruction — genuinely not working, distinct from in-task wait or a running
 	// tool. Estimated from the ordered settled intervals only; an unfinished tail is not
 	// counted (its idle is unknown, not zero).
+	//
+	// A gap can still contain work: a task that started inside it and never settled wrote turns
+	// and tool calls there, yet it contributes no interval, so the gap counted as pure waiting
+	// (055: 7m59s of a killed task folded into "not working"). The measured ms stays as it was —
+	// changing the number would break comparison with digests already read — but how much of the
+	// window was actually busy is reported alongside it.
+	const taskWindow = new Map<number, { from: number; to: number }>();
+	for (const ev of events) {
+		if (typeof ev.task === "number" && typeof ev.ts === "number") {
+			const w = taskWindow.get(ev.task) ?? { from: ev.ts, to: ev.ts };
+			if (ev.ts < w.from) w.from = ev.ts;
+			if (ev.ts > w.to) w.to = ev.ts;
+			taskWindow.set(ev.task, w);
+		}
+	}
+	const settledIdx = new Set(intervals.map((iv) => iv.index));
+	const openWindows = [...taskWindow.entries()].filter(([id]) => !settledIdx.has(id)).map(([, w]) => w);
 	let idleMs = 0;
 	let idleMaxMs = 0;
 	let idleGaps = 0;
+	let busyGaps = 0;
+	let busyMs = 0;
 	for (let i = 0; i < intervals.length - 1; i += 1) {
-		const g = intervals[i + 1].from - intervals[i].to;
+		const from = intervals[i].to;
+		const to = intervals[i + 1].from;
+		const g = to - from;
 		if (g > 0) {
 			idleMs += g;
 			idleGaps += 1;
 			if (g > idleMaxMs) idleMaxMs = g;
+			let inside = 0;
+			for (const w of openWindows) inside += Math.max(0, Math.min(to, w.to) - Math.max(from, w.from));
+			if (inside > 0) {
+				busyGaps += 1;
+				busyMs += Math.min(inside, g);
+			}
 		}
 	}
 	const firstPromptTs = [...taskStartTs.values()].sort((a, b) => a - b)[0];
@@ -588,7 +615,7 @@ export function aggregate(
 						.sort((a, b) => Number(a.aborted) - Number(b.aborted) || b.count - a.count),
 				}
 			: {}),
-		...(idleGaps > 0 ? { idle: { ms: idleMs, maxMs: idleMaxMs, gaps: idleGaps } } : {}),
+		...(idleGaps > 0 ? { idle: { ms: idleMs, maxMs: idleMaxMs, gaps: idleGaps, ...(busyGaps > 0 ? { busyGaps, busyMs } : {}) } } : {}),
 		...(checkpointCounts.fire > 0 || checkpointCounts.create > 0
 			? { checkpoints: { ...checkpointCounts, fires: checkpointFires, todoRowTs } }
 			: {}),
