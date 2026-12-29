@@ -25,10 +25,10 @@
 
 ## tasks (2, task time sum 18s; first prompt → last settle 1m49s)
 
-| # | time | model | turns | turn time | tools | tokens | status |
-|---|---|---|---|---|---|---|---|
-| 1 | 10s | — | 1 | 7s | 2 | 100 in / 20 out / 120 total | ok |
-| 2 | 8s | — | 1 | — | 1 | 50 in / 10 out / 300 total | ok |
+| # | time | model | turns | turn time | tool time (calls) | tokens | out tok/s | status |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 10s | — | 1 | 7s | 4s (2) | 100 in / 20 out / 120 total | 2.9 | ok |
+| 2 | 8s | — | 1 | — | 3s (1) | 50 in / 10 out / 300 total | — | ok |
 
 ## tools (3 calls, 0 failed)
 

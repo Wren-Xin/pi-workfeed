@@ -402,6 +402,37 @@ check("no clause when every call follows a list (062-7)", !attrClean.includes("a
 check("and the overall rate then already equals the honest one (062-7)", attrClean.includes("- item attribution: 1/2 calls carry an item (50%)"), true);
 
 
+// ---- 2o. turn time and tool time are separate columns (toolMs family) ----
+const tmRows = [
+	line({ ...base, ts: 1000, t: "session", model: "m", provider: "p" }),
+	line({ ...base, ts: 1100, t: "prompt", chars: 5, model: "m" }),
+	line({ ...base, ts: 1200, t: "turn", phase: "start", turn: 0, model: "m" }),
+	line({ ...base, ts: 1300, t: "tool", phase: "start", id: "k1", name: "bash" }),
+	line({ ...base, ts: 1400, t: "tool", phase: "end", id: "k1", name: "bash", durMs: 30000, isError: false }),
+	line({ ...base, ts: 1500, t: "tool", phase: "start", id: "k2", name: "read" }),
+	line({ ...base, ts: 1600, t: "tool", phase: "end", id: "k2", name: "read", durMs: 20000, isError: false }),
+	line({ ...base, ts: 1700, t: "turn", phase: "end", turn: 0, durMs: 400000, outcome: "ok", usage: { input: 1000, output: 800 } }),
+	line({ ...base, ts: 1800, t: "settle", taskMs: 700, aborted: false, turns: 1, tools: 2, tokens: { input: 1000, output: 800, cacheRead: 0, cacheWrite: 0, total: 1800 } }),
+];
+const tmp2 = parseLogDetailed(tmRows.join("\n"));
+const tmMd = buildDigest(aggregate(tmp2.events, {}, tmp2.integrity));
+check("tool time column sums tool durMs with the call count (toolMs)", tmMd.includes("| 50s (2) |"), true);
+check("turn time stays its own column (toolMs)", tmMd.includes("| 6m40s | 50s (2) |"), true);
+check("output rate is derived from turn time (toolMs)", tmMd.includes("| 2.0 |"), true);
+check("the table header names both columns (toolMs)", tmMd.includes("| turn time | tool time (calls) | tokens | out tok/s |"), true);
+
+// a task with no turn.end rows has no rate: the cell is a dash, never a fabricated 0
+const tmNoTurn = parseLogDetailed([
+	line({ ...base, ts: 1000, t: "session", model: "m", provider: "p" }),
+	line({ ...base, ts: 1100, t: "prompt", chars: 5, model: "m" }),
+	line({ ...base, ts: 1200, t: "tool", phase: "start", id: "z1", name: "bash" }),
+	line({ ...base, ts: 1300, t: "tool", phase: "end", id: "z1", name: "bash", durMs: 5000, isError: false }),
+	line({ ...base, ts: 1400, t: "settle", taskMs: 600, aborted: false, turns: 0, tools: 1, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }),
+].join("\n"));
+const tmNoTurnMd = buildDigest(aggregate(tmNoTurn.events, {}, tmNoTurn.integrity));
+check("a task without turn rows shows dashes, not a zero rate (toolMs)", tmNoTurnMd.includes("| — | 5s (1) | 0 | — | ok |"), true);
+
+
 // ---- 3. response accounting: fire after the last todo row is ignored ----
 const ignoredOnly = parseLogDetailed([
 	line({ ...base, ts: 1000, t: "session" }),

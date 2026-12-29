@@ -25,6 +25,8 @@ export interface TaskStats {
 	aborted: boolean;
 	/** sum of turn.end durMs for this task: where the wall clock actually went */
 	turnMs?: number;
+	/** sum of tool.end durMs attributed to this task: the part that was commands running, not the model waiting */
+	toolMs?: number;
 	/** turn.end rows that failed: outcome=error, or outcome=aborted carrying a failed-turn diagnostic; the per-turn cause is on the JSONL turn.end `error` rows */
 	errorTurns?: number;
 	/** of those, the rows the user or a kill aborted rather than the endpoint erroring */
@@ -573,13 +575,21 @@ export function buildDigest(input: DigestInput): string {
 	if (tasks.length === 0) {
 		lines.push("_none yet_");
 	} else {
-		lines.push("| # | time | model | turns | turn time | tools | tokens | status |");
-		lines.push("|---|---|---|---|---|---|---|---|");
+		lines.push("| # | time | model | turns | turn time | tool time (calls) | tokens | out tok/s | status |");
+		lines.push("|---|---|---|---|---|---|---|---|---|");
 		for (const t of tasks) {
 				const ab = t.abortedTurns ?? 0;
 				const turns = `${t.turns}${t.errorTurns ? (ab > 0 ? ` (${t.errorTurns - ab} err, ${ab} abort)` : ` (${t.errorTurns} err)`) : ""}`;
+				// Turn time and tool time answer different questions: one is the model thinking,
+				// the other is commands running. Merged, a 75-minute task looks like slow tooling.
+				// A missing value stays a dash — never 0 (no tool row does not mean no waiting).
+				const toolCell = `${t.toolMs !== undefined ? fmtDur(t.toolMs) : "—"} (${t.tools})`;
+				const rate =
+					t.turnMs !== undefined && t.turnMs > 0 && t.tokens.output > 0
+						? (t.tokens.output / (t.turnMs / 1000)).toFixed(1)
+						: "—";
 			lines.push(
-				`| ${t.index} | ${fmtDur(t.ms)} | ${t.model ?? "—"} | ${turns} | ${t.turnMs !== undefined ? fmtDur(t.turnMs) : "—"} | ${t.tools} | ${fmtTokens(t.tokens)} | ${t.aborted ? "aborted" : "ok"} |`,
+				`| ${t.index} | ${fmtDur(t.ms)} | ${t.model ?? "—"} | ${turns} | ${t.turnMs !== undefined ? fmtDur(t.turnMs) : "—"} | ${toolCell} | ${fmtTokens(t.tokens)} | ${rate} | ${t.aborted ? "aborted" : "ok"} |`,
 			);
 		}
 	}

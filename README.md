@@ -184,11 +184,11 @@ One real session: three prompts, seven tool calls, one failed bash, one todo lis
 
 ## tasks (3, task time sum 6.9s; first prompt → last settle 7.4s)
 
-| # | time | model | turns | turn time | tools | tokens | status |
-|---|---|---|---|---|---|---|---|
-| 1 | 3.1s | deepseek-flash | 3 | 2.9s | 4 | 9.8k in / 286 out / 10.1k total | ok |
-| 2 | 2.5s | deepseek-flash | 2 | 2.3s | 2 | 7.3k in / 249 out / 7.5k total | ok |
-| 3 | 1.3s | deepseek-flash | 2 | 1.2s | 1 | 7.8k in / 44 out / 7.8k total | ok |
+| # | time | model | turns | turn time | tool time (calls) | tokens | out tok/s | status |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 3.1s | deepseek-flash | 3 | 2.9s | 1.4s (4) | 9.8k in / 286 out / 10.1k total | 98.6 | ok |
+| 2 | 2.5s | deepseek-flash | 2 | 2.3s | 0.8s (2) | 7.3k in / 249 out / 7.5k total | 108.3 | ok |
+| 3 | 1.3s | deepseek-flash | 2 | 1.2s | 0.3s (1) | 7.8k in / 44 out / 7.8k total | 36.7 | ok |
 
 ## tools (7 calls, 1 failed)
 

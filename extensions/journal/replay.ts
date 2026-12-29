@@ -231,6 +231,11 @@ export function aggregate(
 	// rows carry the model — none of it reaches settle, so the task table would
 	// otherwise show 22 turns and no way to tell "slow model" from "slow tools".
 	const perTask = new Map<number, { turnMs: number; errorTurns: number; abortedTurns: number; errorMs: number; model?: string }>();
+	// Wall time actually spent inside tool calls, per task. `turn time` alone reads as "the work
+	// took 75 minutes" when in reality the model waited 4521s and the tools ran 25s — the split is
+	// what tells you whether to speed up the model or the commands (054-5.4, 057-A2, 059-P2-1,
+	// 065-2, 067-6 asked for the same column five times).
+	const toolMsByTask = new Map<number, number>();
 	const taskStartTs = new Map<number, number>();
 	const settleTs = new Map<number, number>();
 	const modelsSeen: string[] = [];
@@ -469,6 +474,9 @@ export function aggregate(
 					.map((l) => l.trim())
 					.filter(Boolean)
 					.pop();
+				if (typeof e.task === "number" && typeof e.durMs === "number" && e.durMs > 0) {
+					toolMsByTask.set(e.task, (toolMsByTask.get(e.task) ?? 0) + e.durMs);
+				}
 				if (listEverSeen) {
 					callsAfterList += 1;
 					if (e.item !== undefined && e.item !== null) attributedAfterList += 1;
@@ -607,6 +615,7 @@ export function aggregate(
 			case "settle": {
 				const index = e.task ?? tasks.length + 1;
 				const p = perTask.get(index);
+				const tm = toolMsByTask.get(index);
 				tasks.push({
 					index,
 					ms: typeof e.taskMs === "number" ? e.taskMs : 0,
@@ -615,6 +624,7 @@ export function aggregate(
 					tokens: tokensOf(e.tokens),
 					aborted: !!e.aborted,
 					...(p && p.turnMs > 0 ? { turnMs: p.turnMs } : {}),
+					...(tm !== undefined ? { toolMs: tm } : {}),
 					...(p && p.errorTurns > 0 ? { errorTurns: p.errorTurns, errorMs: p.errorMs, ...(p.abortedTurns > 0 ? { abortedTurns: p.abortedTurns } : {}) } : {}),
 					...(p?.model ? { model: p.model } : {}),
 				});
