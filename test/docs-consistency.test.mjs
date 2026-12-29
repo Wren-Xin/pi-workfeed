@@ -95,5 +95,34 @@ const indexCount = Number(read("docs/README.md").match(/`ADR-WF`\s+(\d+)\s+items
 check("docs index ADR count matches the decision table", { indexCount, adrRows }, { indexCount: adrRows, adrRows });
 check("decision table has ADR rows to index", adrRows > 0, true);
 
+// ---- 7. no markdown prose carries a literal tab ----
+// A tab in prose is invisible in review but destructive in text: one sat at character 132 of
+// skills/workfeed-analysis/SKILL.md and ate the leading "t" of the term `task coverage`, so the
+// analysis skill told an agent to check a digest line whose name was corrupted in the instruction
+// itself. Markdown renders the tab as spacing, so nobody noticed across many versions. Prose uses
+// spaces; indentation for code blocks is fenced, not tabbed.
+const mdGuard = [...proseFiles];
+for (const name of ["README.md", "CHANGELOG.md", "HISTORY.md"]) {
+	const p = join(root, name);
+	try {
+		readFileSync(p, "utf8");
+		mdGuard.push(p);
+	} catch {
+		/* file absent in this checkout: nothing to guard */
+	}
+}
+const tabbed = [];
+for (const p of mdGuard) {
+	const lines = readFileSync(p, "utf8").split("\n");
+	for (let i = 0; i < lines.length; i += 1) {
+		if (lines[i].includes("\t")) {
+			tabbed.push(`${relative(root, p)}:${i + 1}`);
+			break;
+		}
+	}
+}
+check("no markdown file carries a literal tab", tabbed, []);
+check("the tab guard actually scans prose", mdGuard.length > 0, true);
+
 console.log(failures === 0 ? "RESULT: PASS" : `RESULT: FAIL (${failures})`);
 process.exit(failures === 0 ? 0 : 1);
