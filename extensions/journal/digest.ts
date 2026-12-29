@@ -150,6 +150,8 @@ export interface DigestInput {
 	/** models seen on turn.start rows, in first-seen order (switch points matter) */
 	modelsSeen?: string[];
 	cwd: string;
+	/** pi session file, home-collapsed to `~` by the reader; absent when the log has no such row */
+	sessionFile?: string;
 	events: number;
 	tasks: TaskStats[];
 	tools: ToolRecord[];
@@ -322,6 +324,7 @@ export function buildDigest(input: DigestInput): string {
 		lines.push(`- model: ${input.model ?? "?"}${input.provider ? ` (${input.provider})` : ""}`);
 	}
 	lines.push(`- cwd: ${input.cwd}`);
+	if (input.sessionFile) lines.push(`- session file: ${input.sessionFile}`);
 	lines.push(`- events: ${input.events}`);
 	if (input.costNote) lines.push(`- ${input.costNote}`);
 	lines.push("");

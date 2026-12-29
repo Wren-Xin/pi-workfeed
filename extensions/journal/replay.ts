@@ -20,6 +20,7 @@
  */
 
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import {
 	buildDigest,
 	type DigestInput,
@@ -220,6 +221,10 @@ export function aggregate(
 	let model = fallback.model;
 	let provider = fallback.provider;
 	let cwd = fallback.cwd ?? "";
+	// The pi session file is recorded on the session row; the digest header names it so a reader
+	// can open the truth layer without guessing where the log lives (docs/schema.md: the JSONL is
+	// the source of record, the digest is derived).
+	let sessionFile: string | undefined;
 	const startIds = new Set<string>();
 	const endIds = new Set<string>();
 	// Where the wall clock goes: turn rows carry duration and outcome, and turn.start
@@ -294,7 +299,21 @@ export function aggregate(
 			case "session":
 				if (typeof e.model === "string") model = e.model;
 				if (typeof e.provider === "string") provider = e.provider;
-				if (typeof e.cwd === "string") cwd = e.cwd;
+					if (typeof e.cwd === "string") cwd = e.cwd;
+					if (typeof e.sessionFile === "string" && e.sessionFile && sessionFile === undefined) {
+						// Collapse the home prefix to `~` — the house style for these paths (see the header
+						// of index.ts) — so the line stays addressable without repeating an absolute home
+						// location in a digest that often gets pasted into reports. This drops the prefix
+						// only: an account name can still appear elsewhere (the header prints `cwd` as
+						// recorded, and pi encodes the workspace path into the session directory name).
+						// The raw value remains in the JSONL. Done here, not in digest.ts, which must stay
+						// a pure function.
+						const home = homedir();
+						const norm = home.replace(/[\\/]+$/, "");
+						sessionFile = norm && (e.sessionFile.startsWith(norm + "/") || e.sessionFile.startsWith(norm + "\\"))
+							? "~" + e.sessionFile.slice(norm.length).replace(/\\/g, "/")
+							: e.sessionFile;
+					}
 				break;
 			case "prompt":
 				prompts += 1;
@@ -602,6 +621,7 @@ export function aggregate(
 		provider,
 		...(modelsSeen.length > 1 ? { modelsSeen } : {}),
 		cwd,
+		...(sessionFile ? { sessionFile } : {}),
 		events: events.length,
 		tasks,
 		tools,

@@ -10,6 +10,7 @@
  */
 import { aggregate, parseLogDetailed } from "../extensions/journal/replay.ts";
 import { buildDigest } from "../extensions/journal/digest.ts";
+import { homedir } from "node:os";
 
 let failures = 0;
 const check = (name, actual, expected) => {
@@ -265,6 +266,30 @@ check("the measured idle number does not drift (I+)", busyGapMd.includes("- sess
 check("busy content inside the gap is stated, not asserted idle (I+)", busyGapMd.includes("one gap contains activity of a task with no settle (≈300ms)"), true);
 check("the line no longer claims not working when it holds work (I+)", !/session idle[^\n]*not working/.test(busyGapMd), true);
 check("a genuinely empty gap keeps the old wording (I+)", idledMd.includes("the agent had finished and waited for the next instruction, not working"), true);
+
+
+// ---- 2j. the header names the session file, without leaking the username (D13) ----
+const headerCase = (sessionFile) => {
+	const rows = [
+		{ ...base, ts: 1000, t: "session", model: "m", provider: "p", ...(sessionFile === undefined ? {} : { sessionFile }) },
+		{ ...base, ts: 1100, t: "prompt", chars: 5, model: "m" },
+		{ ...base, ts: 1200, t: "settle", taskMs: 200, aborted: false, turns: 0, tools: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+	];
+	const p = parseLogDetailed(rows.map((r) => JSON.stringify(r)).join("\n"));
+	return buildDigest(aggregate(p.events, {}, p.integrity));
+};
+const home = homedir().replace(/[\\/]+$/, "");
+const underHome = headerCase(home + "\\.pi\\agent\\sessions\\abc.jsonl");
+check("a home-relative session file is collapsed to ~ (D13)", underHome.includes("- session file: ~/.pi/agent/sessions/abc.jsonl"), true);
+// Scope note: this pins only that the home prefix is gone from that line. It is not a username
+// guarantee — the header prints `cwd` as recorded, and pi encodes the workspace path into the
+// session directory name, so an account name can still appear elsewhere in the digest.
+const sfLine = (underHome.split("\n").find((l) => l.startsWith("- session file:")) || "").trim();
+check("the session file line drops the home prefix (D13)", !sfLine.includes(home), true);
+check("the session file line is tilde-rooted (D13)", sfLine.startsWith("- session file: ~/"), true);
+const elsewhere = headerCase("/var/lib/pi/sessions/xyz.jsonl");
+check("a path outside home is printed as recorded (D13)", elsewhere.includes("- session file: /var/lib/pi/sessions/xyz.jsonl"), true);
+check("no session file row means no header line (D13)", !headerCase(undefined).includes("- session file"), true);
 
 
 // ---- 3. response accounting: fire after the last todo row is ignored ----
