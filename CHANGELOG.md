@@ -1,5 +1,54 @@
 # Changelog
 
+## [0.4.2] - 2026-12-29
+
+Digest-layer additions and doc fixes on top of 0.4.1. Wire v3 unchanged: every new digest line is
+derived from rows the journal already carried. Patch line — no new tool capability, no new wire
+field, only claims the log can already support.
+
+Added:
+
+- **`- session file:` in the digest header** — the pi session path was recorded on the `session`
+  row but never surfaced, so a reader wanting the truth layer had to guess where it lives. The
+  reader collapses the home prefix to `~` (the house style for these paths); the raw value stays in
+  the JSONL. Prefix only: an account name can still appear elsewhere, since `cwd` is printed as
+  recorded and pi encodes the workspace path into the session directory name.
+- **Timestamped model switches** (`switches: [{ts, model, provider}]` in the aggregate).
+  `modelsSeen` answered "which models appeared", never "when", so a restart, an aborted turn and a
+  `/model` change that were one event could not be joined. The first model is a baseline, not a
+  switch.
+- **Checkpoint signal feedback loop** — since 0.4 every tracked item must declare a boundary
+  signal, yet nothing said whether the declaration worked: a signal naming a tool that never runs
+  looked identical to one that simply was not reached. The anomalies line now adds
+  `signals N declared (kind counts), M reached · K deactivated without firing`, and only when there
+  is something to say.
+- **`- providers:` in the header** when more than one endpoint answered — a model chain is not a
+  cost chain: two models can share one endpoint, and one session can run half on a self-hosted box
+  and half on a billed API. Providers are taken from `session` and `turn.end` rows (`turn.start`
+  carries no provider).
+- **Restart ↔ switch linkage** — a sequential restart line now names a model change that falls
+  inside the restart window (or within a minute after resuming), and the switch line prints its
+  clock time.
+
+Fixed:
+
+- **a tab had eaten the first letter of a term in the analysis skill** —
+  `skills/workfeed-analysis/SKILL.md` line 25 held a tab at character 132, so the instruction told
+  an agent to check a digest line named `ask coverage` instead of `task coverage`. One character.
+  Markdown renders a tab as spacing, which is why it survived many versions. A new
+  `docs-consistency` check now fails on any literal tab in markdown (verified both ways: clean tree
+  passes; an injected tab reports `docs/README.md:17` and exits 1).
+- the same skill paragraph was one 289-character run-on that stated the rebuild rule twice; it is
+  now three sentences, and `signal` fires are described as reaching a boundary rather than as
+  completion — judge closure from the item's later transition and its evidence.
+
+CI:
+
+- the post-publish verification retried for ~2 minutes and then fell through to `npm install`, so a
+  registry propagation delay (0.4.1 took ~28 minutes) surfaced as a bare `ETARGET` and read like a
+  broken publication. It now polls up to ~35 minutes, exits early on success, and reports an
+  explicit `::error::` telling the reader to re-run the verification rather than re-publish.
+
 ## [0.4.1] - 2026-12-29
 
 Digest-layer truth fixes: six places where the derived summary asserted something the log
