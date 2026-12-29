@@ -21,11 +21,12 @@ ${PI_WORKFEED_DIR:-~/.pi/agent/logs}/<YYYY-MM-DD>/
 └── workfeed-<sid>.jsonl         drill down here, filtered
 ```
 
-`/workfeed` prints both paths for the current session. The digest is derived data: it may
-be stale — the header states how many lines it covers (covers events through … (N lines …)); if the JSONL has more lines than N, or task coverage: K/N shows K < N, read the JSONL first and rebuild with /workfeed-digest. It may be regenerated at any time from the JSONL — `/workfeed-digest`
-rebuilds it in place, and `rebuildDigest(path)` (in `../../extensions/journal/replay.ts`,
-relative to this skill's own directory) rebuilds it offline, after a restart, or for a session
-no process is watching. When a number matters, confirm it in the JSONL.
+`/workfeed` prints both paths for the current session. The digest is derived data and can be
+stale: the header states how many lines it covers (`covers events through … (N lines …)`), so if
+the JSONL has more lines than N, or `task coverage` shows K/N with K < N, read the JSONL first.
+Rebuild it with `/workfeed-digest` inside a session, or offline with `rebuildDigest(path)` (in
+`../../extensions/journal/replay.ts`, relative to this skill's own directory) after a restart or
+for a session no process is watching. When a number matters, confirm it in the JSONL.
 
 Paths in this skill are relative to the skill directory, not to the session's working
 directory: the package root is two levels up. Read `../../docs/schema.md` before interpreting
@@ -174,7 +175,7 @@ line is a count from the truth layer — quote it with its source event type:
 | `concurrent writers: pids …` / `writer restarts: pid A→B (gap …)` | v3 `pid` windows: overlapping windows mean two processes wrote one file (`sum(taskMs)` double-counts); a gap between windows is a sequential restart. |
 | `unfinished tool calls: N` | Starts without ends; their time is missing from every total. |
 | `retry storms: bash ×4` | ≥3 consecutive same-name failures — the fix is usually the command, not the model. |
-| `checkpoints: C created, K re-armed, D deactivated; fired F (signal S, turns B, time M), responded R, ignored I` | Checkpoint trigger accounting, from `t:"checkpoint"` rows. A checkpoint is **one-shot**: it fires once per armed period, then pauses until the model re-arms it with a real change to that item. `fired` counts **fire events written to the journal — not reminder deliveries** (`PI_WORKFEED_CHECKPOINT_OFF=1` writes fire rows without injecting anything). The fire split is by trigger: `signal` (the boundary step was reached), `turns` (the turn bound elapsed), `time` (the wall-clock bound elapsed; older logs spell the turn bound `fallback`). `responded` = a todo row landed after the fire; it does not prove the reminded item moved. High `ignored` ⇒ checkpoints fired and were never consumed. High `re-armed` ⇒ fired watches were revived often. |
+| `checkpoints: C created, K re-armed, D deactivated; fired F (signal S, turns B, time M), responded R, ignored I` | Checkpoint trigger accounting, from `t:"checkpoint"` rows. A checkpoint is **one-shot**: it fires once per armed period, then pauses until the model re-arms it with a real change to that item. `fired` counts **fire events written to the journal — not reminder deliveries** (`PI_WORKFEED_CHECKPOINT_OFF=1` writes fire rows without injecting anything). The fire split is by trigger: `signal` (the boundary step was reached), `turns` (the turn bound elapsed), `time` (the wall-clock bound elapsed; older logs spell the turn bound `fallback`). `responded` = a todo row landed after the fire; it does not prove the reminded item moved. High `ignored` ⇒ checkpoints fired and were never consumed. High `re-armed` ⇒ fired watches were revived often. A `signal` fire means the declared boundary was **reached**, not that the item is **done**: judge closure from that item's later todo transition and its completion evidence, never from the fire count alone. |
 | `completions failed to persist: N` | Recording failures (`evidence_failed`), not unsubmitted evidence — never fold them into the neutral count. |
 
 A clean session prints exactly `- none recorded` — the section is never silently absent.
