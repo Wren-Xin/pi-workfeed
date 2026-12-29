@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.4.3] - 2026-12-29
+
+Two digest additions, both answering questions that previously required parsing the JSONL by hand.
+Wire v3 unchanged; every number comes from rows the journal already wrote.
+
+Added:
+
+- **`## context size`** — prompt tokens actually sent per turn (`input + cacheRead + cacheWrite`
+  from the usage rows), shown as first → last with the turn count, the peak and where it happened
+  (task · turn · time), plus the times compaction ran. This is a measurement, not an estimate: it
+  answers "why did it start forgetting" and "how big did the prompt get" without a script.
+  **Deliberately absent: any share-of-window figure.** The limit belongs to the model, changes with
+  it, and is not in the log — printing "78% used" would put an invented number where a real one ends.
+  The section states this itself, and a test asserts the section contains no percentage-of-window.
+  Sessions with no usage rows get no section.
+- **an honest denominator on the attribution line** — `· after the first list: A/C (P%)`, shown only
+  when some calls happened before any todo list existed. Measured on this machine's 126 logs: the
+  overall rate is 48.1%, but 66.4% of calls made after a list existed carry an item, and 57 of the
+  126 sessions never declared one at all. One session read `17%` overall against `81%` after its
+  first list. Without the split, a mixed number reads as "the tool fails to attribute" and invites
+  fixing the wrong thing. **The existing percentage is untouched**, so digests already quoted in
+  reports stay comparable.
+
+Notes on how the denominator was chosen, since two plausible definitions were wrong:
+
+- grouping by *whether that task declared a list* fails: lists are session-scoped and continue
+  across tasks (140 such calls were all `in_progress` when issued — normal continuation, not bleed);
+- grouping by *whether an item was in progress at the call* is circular: that is exactly what the
+  `item` field records, so it adds no information.
+
+The informative cut is *whether a list existed yet*. Cross-checking it found **no cross-task
+bleed**: calls made before any list carry an item 0 times out of 1268.
+
 ## [0.4.2] - 2026-12-29
 
 Digest-layer additions and doc fixes on top of 0.4.1. Wire v3 unchanged: every new digest line is
