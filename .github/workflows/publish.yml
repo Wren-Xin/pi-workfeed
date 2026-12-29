@@ -63,10 +63,27 @@ jobs:
         run: |
           set -euo pipefail
           PKG="$(node -p "require('./package.json').version")"
-          for i in 1 2 3 4 5 6; do
-            if npm view "pi-workfeed@$PKG" version >/dev/null 2>&1; then echo "live: $PKG"; break; fi
-            echo "not propagated yet, retry $i"; sleep 20
+          # The publish step already proved acceptance (`+ pi-workfeed@<ver>` plus the sigstore
+          # receipt); the registry can then take tens of minutes to answer `npm view` — 0.4.1 took
+          # ~28. So wait generously, and make the wait itself the verdict: previously an exhausted
+          # loop fell through to `npm install`, which failed with a bare ETARGET and made a
+          # propagation delay look like a broken publication.
+          LIVE=0
+          DELAY=30
+          for i in $(seq 1 20); do
+            if npm view "pi-workfeed@$PKG" version >/dev/null 2>&1; then
+              echo "live: $PKG (attempt $i)"
+              LIVE=1
+              break
+            fi
+            echo "not propagated yet, attempt $i of 20 (waiting ${DELAY}s)"
+            sleep "$DELAY"
+            DELAY=$(( DELAY >= 120 ? 120 : DELAY * 2 ))
           done
+          if [ "$LIVE" -ne 1 ]; then
+            echo "::error::npm has not surfaced pi-workfeed@$PKG after ~35 min of polling. The publish itself reported success — re-run THIS job to verify; do not re-publish (a live version returns 409)."
+            exit 1
+          fi
           PREFIX="$(mktemp -d)"
           npm install --prefix "$PREFIX" --no-audit --no-fund "pi-workfeed@$PKG"
           ROOT="$PREFIX/node_modules/pi-workfeed"
