@@ -149,6 +149,8 @@ export interface DigestInput {
 	provider?: string;
 	/** models seen on turn.start rows, in first-seen order (switch points matter) */
 	modelsSeen?: string[];
+	/** when each switch happened (turn.start rows); the substrate for tying a restart or an aborted turn to a model change */
+	switches?: Array<{ ts: number; model: string; provider?: string }>;
 	cwd: string;
 	/** pi session file, home-collapsed to `~` by the reader; absent when the log has no such row */
 	sessionFile?: string;

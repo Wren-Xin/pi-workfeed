@@ -340,5 +340,31 @@ check("I-17 (A5) re-complete does not rewrite the locked commit lead", leadAfter
 check("I-17 (A5) the locked leads are identical across a re-complete", leadAfterSecond, leadAfterFirst);
 check("I-17 (A5) textChars lead is still the first package (not the second)", leadAfterSecond?.textChars, 18);
 
+// ---- timestamped switch capture (substrate for the restart/abort/model linkage) ----
+const swRows = [
+	{ v: 3, ts: 1000, sid: "sw", task: 1, t: "session", pid: 1, cwd: "/repo", model: "alpha", provider: "provA" },
+	{ v: 3, ts: 1100, sid: "sw", task: 1, t: "prompt", chars: 5, model: "alpha" },
+	{ v: 3, ts: 1200, sid: "sw", task: 1, t: "turn", phase: "start", turn: 0, model: "alpha" },
+	{ v: 3, ts: 1300, sid: "sw", task: 1, t: "turn", phase: "start", turn: 1, model: "alpha" },
+	{ v: 3, ts: 1400, sid: "sw", task: 1, t: "turn", phase: "start", turn: 2, model: "beta" },
+	{ v: 3, ts: 1500, sid: "sw", task: 1, t: "settle", taskMs: 400, aborted: false, turns: 3, tools: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+];
+const swAgg = aggregate(swRows.map((r) => ({ ...r, ts: r.ts })), { cwd: "/repo" }, undefined);
+check("S-1 the first model is a baseline, not a switch", (swAgg.switches ?? []).length, 1);
+check("S-1 the switch records where it landed", swAgg.switches?.[0]?.model, "beta");
+check("S-1 the switch carries its timestamp", swAgg.switches?.[0]?.ts, 1400);
+check("S-1 the provider falls back to the last seen one", swAgg.switches?.[0]?.provider, "provA");
+check("S-1 modelsSeen still works unchanged", swAgg.modelsSeen, ["alpha", "beta"]);
+const swSingle = aggregate(
+	[
+		{ v: 3, ts: 1000, sid: "sw1", task: 1, t: "session", pid: 1, cwd: "/repo", model: "alpha", provider: "provA" },
+		{ v: 3, ts: 1200, sid: "sw1", task: 1, t: "turn", phase: "start", turn: 0, model: "alpha" },
+		{ v: 3, ts: 1500, sid: "sw1", task: 1, t: "settle", taskMs: 400, aborted: false, turns: 1, tools: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+	],
+	{ cwd: "/repo" },
+	undefined
+);
+check("S-1 a single-model session records no switch field at all", swSingle.switches === undefined, true);
+
 console.log(failures === 0 ? "RESULT: PASS" : `RESULT: FAIL (${failures})`);
 process.exit(failures === 0 ? 0 : 1);

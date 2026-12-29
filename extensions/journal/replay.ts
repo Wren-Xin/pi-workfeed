@@ -234,6 +234,13 @@ export function aggregate(
 	const taskStartTs = new Map<number, number>();
 	const settleTs = new Map<number, number>();
 	const modelsSeen: string[] = [];
+	// Timestamped switch points. `modelsSeen` answers "which models appeared" but not "when", so a
+	// crash that coincided with a `/model` change could never be tied to it: the anomalies section
+	// printed a switch line, a restart line and an aborted-turn line that the reader had to join by
+	// hand. turn.start rows carry `model` (not `provider`), so the provider shown here is the last
+	// one seen on a session or turn.end row.
+	const switches: Array<{ ts: number; model: string; provider?: string }> = [];
+	let lastTurnModel: string | undefined;
 	let costTotal = 0;
 	let costSeen = false;
 	// pi hands `usage.cost` as an object on many endpoints — a local estimate tagged
@@ -324,6 +331,13 @@ export function aggregate(
 			case "turn": {
 				if (e.phase === "start") {
 					if (typeof e.model === "string" && !modelsSeen.includes(e.model)) modelsSeen.push(e.model);
+					if (typeof e.model === "string") {
+						if (lastTurnModel === undefined) lastTurnModel = e.model;
+						else if (e.model !== lastTurnModel) {
+							switches.push({ ts: e.ts ?? 0, model: e.model, ...(provider ? { provider } : {}) });
+							lastTurnModel = e.model;
+						}
+					}
 					if (typeof e.model === "string" && typeof e.task === "number") {
 						const p = perTask.get(e.task) ?? { turnMs: 0, errorTurns: 0, abortedTurns: 0, errorMs: 0 };
 						p.model = e.model;
@@ -620,6 +634,7 @@ export function aggregate(
 		model,
 		provider,
 		...(modelsSeen.length > 1 ? { modelsSeen } : {}),
+		...(switches.length > 0 ? { switches } : {}),
 		cwd,
 		...(sessionFile ? { sessionFile } : {}),
 		events: events.length,
