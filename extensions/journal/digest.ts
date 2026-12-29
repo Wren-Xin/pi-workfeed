@@ -25,8 +25,10 @@ export interface TaskStats {
 	aborted: boolean;
 	/** sum of turn.end durMs for this task: where the wall clock actually went */
 	turnMs?: number;
-	/** turn.end rows with outcome=error; the per-turn cause is on the JSONL turn.end `error` rows */
+	/** turn.end rows that failed: outcome=error, or outcome=aborted carrying a failed-turn diagnostic; the per-turn cause is on the JSONL turn.end `error` rows */
 	errorTurns?: number;
+	/** of those, the rows the user or a kill aborted rather than the endpoint erroring */
+	abortedTurns?: number;
 	/** wall time spent inside those error turns */
 	errorMs?: number;
 	/** model the task's turns ran on (from turn.start rows; a mid-task switch is not visible per turn) */
@@ -171,6 +173,8 @@ export interface DigestInput {
 	writers?: Array<{ pid: number; first: number; last: number }>;
 	/** last failed turn's cause (from the v3 turn.end error rows); present only when a turn errored */
 	errorCause?: string;
+	/** cause of the last aborted turn; used only when no real error turn produced one */
+	abortedCause?: string;
 	/** session idle estimate (K): wall time between one settled task and the next instruction */
 	idle?: { ms: number; maxMs: number; gaps: number };
 	/** wire v3 checkpoint lifecycle counts; absent when no checkpoint row exists */
@@ -339,7 +343,10 @@ export function buildDigest(input: DigestInput): string {
 		const errTurns = tasks.reduce((a, t) => a + (t.errorTurns ?? 0), 0);
 		const errMs = tasks.reduce((a, t) => a + (t.errorMs ?? 0), 0);
 		if (errTurns > 0) {
-			lines.push(`- error turns: ${errTurns} · ${fmtDur(errMs)} total · ${input.errorCause ? `cause: ${clip(input.errorCause, 120)}` : "cause on the JSONL turn.end rows"}`);
+			const abTurns = tasks.reduce((a, t) => a + (t.abortedTurns ?? 0), 0);
+			const split = abTurns > 0 ? ` (${errTurns - abTurns} error, ${abTurns} aborted)` : "";
+			const cause = input.errorCause ?? input.abortedCause;
+			lines.push(`- error turns: ${errTurns}${split} · ${fmtDur(errMs)} total · ${cause ? `cause: ${clip(cause, 120)}` : "cause on the JSONL turn.end rows"}`);
 		}
 		if (tasks.length > 0 && (!input.evidence || input.evidence.records.length === 0)) {
 			lines.push("- completion evidence: 0 packages (nothing was submitted; absence is neutral, not a failure)");
@@ -406,7 +413,10 @@ export function buildDigest(input: DigestInput): string {
 		const totalTurns = tasks.reduce((a, t) => a + t.turns, 0);
 		const errTurns = tasks.reduce((a, t) => a + (t.errorTurns ?? 0), 0);
 		const errMs = tasks.reduce((a, t) => a + (t.errorMs ?? 0), 0);
-		if (errTurns > 0) anomalyLines.push(`- error turns: ${errTurns}/${totalTurns} (${pct(errTurns, totalTurns)} of turns) · ${fmtDur(errMs)} wall time`);
+		if (errTurns > 0) {
+			const abTurns = tasks.reduce((a, t) => a + (t.abortedTurns ?? 0), 0);
+			anomalyLines.push(`- error turns: ${errTurns}/${totalTurns} (${pct(errTurns, totalTurns)} of turns) · ${fmtDur(errMs)} wall time${abTurns > 0 ? ` · ${errTurns - abTurns} error, ${abTurns} aborted` : ""}`);
+		}
 		const overlaps = input.timeline?.overlaps ?? [];
 		if (overlaps.length > 0) {
 			const pairs = overlaps.map((o) => `task ${o.a} ↔ task ${o.b} ${fmtDur(o.ms)}`).join("; ");
@@ -493,7 +503,8 @@ export function buildDigest(input: DigestInput): string {
 		lines.push("| # | time | model | turns | turn time | tools | tokens | status |");
 		lines.push("|---|---|---|---|---|---|---|---|");
 		for (const t of tasks) {
-			const turns = `${t.turns}${t.errorTurns ? ` (${t.errorTurns} err)` : ""}`;
+				const ab = t.abortedTurns ?? 0;
+				const turns = `${t.turns}${t.errorTurns ? (ab > 0 ? ` (${t.errorTurns - ab} err, ${ab} abort)` : ` (${t.errorTurns} err)`) : ""}`;
 			lines.push(
 				`| ${t.index} | ${fmtDur(t.ms)} | ${t.model ?? "—"} | ${turns} | ${t.turnMs !== undefined ? fmtDur(t.turnMs) : "—"} | ${t.tools} | ${fmtTokens(t.tokens)} | ${t.aborted ? "aborted" : "ok"} |`,
 			);

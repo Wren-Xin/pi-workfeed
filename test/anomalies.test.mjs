@@ -180,6 +180,36 @@ check("unsettled task stays out of the tasks table (A①b)", !/\| 2 \|/.test(orp
 check("a fully settled session prints no gap note (A①b)", !failingMd.includes("sit in"), true);
 
 
+// ---- 2g. aborted turns are failed turns and must not vanish (J①) ----
+// pi writes the same turn.end.error diagnostic on an abort as on an endpoint failure; a session
+// whose only failure was an abort used to print `- none recorded`.
+const turn = (pid, ts, extra) => line({ ...base, pid, ts, t: "turn", phase: "end", durMs: 40000, provider: "p", ...extra });
+const abortedOnly = parseLogDetailed([
+	line({ ...base, ts: 1000, t: "session", model: "m", provider: "p" }),
+	line({ ...base, ts: 1100, t: "prompt", chars: 5, model: "m" }),
+	turn(1, 1200, { turn: 0, outcome: "aborted", stopReason: "aborted", error: { class: "failed", message: "Request was aborted" } }),
+	line({ ...base, ts: 1300, t: "settle", taskMs: 40000, aborted: true, turns: 1, tools: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }),
+].join("\n"));
+const abortedOnlyMd = buildDigest(aggregate(abortedOnly.events, {}, abortedOnly.integrity));
+check("an abort counts as a failed turn (J①)", abortedOnlyMd.includes("- error turns: 1/1 (100% of turns) · 40s wall time · 0 error, 1 aborted"), true);
+check("an abort-only session is not clean (J①)", !abortedOnlyMd.includes("- none recorded"), true);
+check("the abort cause surfaces when nothing else did (J①)", abortedOnlyMd.includes("cause: failed: Request was aborted"), true);
+
+const mixedFails = parseLogDetailed([
+	line({ ...base, ts: 1000, t: "session", model: "m", provider: "p" }),
+	line({ ...base, ts: 1100, t: "prompt", chars: 5, model: "m" }),
+	turn(1, 1200, { turn: 0, outcome: "error", stopReason: "error", error: { class: "timeout", message: "request timed out" } }),
+	// the abort lands later in the log: it must not push the useful endpoint cause off the line
+	turn(1, 1300, { turn: 1, outcome: "aborted", stopReason: "aborted", error: { class: "failed", message: "Request was aborted" } }),
+	line({ ...base, ts: 1400, t: "settle", taskMs: 80000, aborted: false, turns: 2, tools: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }),
+].join("\n"));
+const mixedMd = buildDigest(aggregate(mixedFails.events, {}, mixedFails.integrity));
+check("both failure kinds are counted together (J①)", mixedMd.includes("- error turns: 2/2 (100% of turns) · 1m20s wall time · 1 error, 1 aborted"), true);
+check("wall time includes the aborted turn (J①)", mixedMd.includes("- error turns: 2 (1 error, 1 aborted) · 1m20s total ·"), true);
+check("the endpoint cause keeps the cause slot over a later abort (J①)", mixedMd.includes("cause: timeout: request timed out"), true);
+check("the tasks table splits the two kinds (J①)", mixedMd.includes("| 2 (1 err, 1 abort) |"), true);
+
+
 // ---- 3. response accounting: fire after the last todo row is ignored ----
 const ignoredOnly = parseLogDetailed([
 	line({ ...base, ts: 1000, t: "session" }),

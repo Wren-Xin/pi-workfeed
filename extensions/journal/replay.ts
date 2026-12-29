@@ -225,7 +225,7 @@ export function aggregate(
 	// Where the wall clock goes: turn rows carry duration and outcome, and turn.start
 	// rows carry the model — none of it reaches settle, so the task table would
 	// otherwise show 22 turns and no way to tell "slow model" from "slow tools".
-	const perTask = new Map<number, { turnMs: number; errorTurns: number; errorMs: number; model?: string }>();
+	const perTask = new Map<number, { turnMs: number; errorTurns: number; abortedTurns: number; errorMs: number; model?: string }>();
 	const taskStartTs = new Map<number, number>();
 	const settleTs = new Map<number, number>();
 	const modelsSeen: string[] = [];
@@ -269,6 +269,7 @@ export function aggregate(
 	// v3 turn.end rows carry an error {class, message}; the digest was wrongly
 	// claiming "cause not recorded by the wire". Keep the last failed turn's cause.
 	let errorCause: string | undefined;
+	let abortedCause: string | undefined;
 
 	for (const e of events) {
 		if (typeof e.pid === "number") {
@@ -298,7 +299,7 @@ export function aggregate(
 				if (e.phase === "start") {
 					if (typeof e.model === "string" && !modelsSeen.includes(e.model)) modelsSeen.push(e.model);
 					if (typeof e.model === "string" && typeof e.task === "number") {
-						const p = perTask.get(e.task) ?? { turnMs: 0, errorTurns: 0, errorMs: 0 };
+						const p = perTask.get(e.task) ?? { turnMs: 0, errorTurns: 0, abortedTurns: 0, errorMs: 0 };
 						p.model = e.model;
 						perTask.set(e.task, p);
 					}
@@ -306,13 +307,26 @@ export function aggregate(
 				}
 				if (e.phase !== "end") break;
 				if (typeof e.task === "number") {
-					const p = perTask.get(e.task) ?? { turnMs: 0, errorTurns: 0, errorMs: 0 };
+					const p = perTask.get(e.task) ?? { turnMs: 0, errorTurns: 0, abortedTurns: 0, errorMs: 0 };
 					p.turnMs += typeof e.durMs === "number" ? e.durMs : 0;
-					if (e.outcome === "error") {
+					// An aborted turn is a failed turn: pi writes the same `error` diagnostic on it
+					// that it writes on a connection failure (docs/schema.md §14: `error` is absent
+					// only when the turn did not fail). Counting strictly outcome === "error" hid
+					// every abort — on this machine's 126 logs, 76 v3 aborts, 43 of them burning
+					// 10s+ — and a session whose only failure was an abort printed `- none recorded`.
+					const ec = (e as { error?: { class?: string; message?: string } }).error;
+					const diag = typeof ec?.message === "string" ? [ec.class, ec.message].filter(Boolean).join(": ") : undefined;
+					if (e.outcome === "error" || (e.outcome === "aborted" && diag !== undefined)) {
 						p.errorTurns += 1;
 						p.errorMs += typeof e.durMs === "number" ? e.durMs : 0;
-						const ec = (e as { error?: { class?: string; message?: string } }).error;
-						if (ec && typeof ec.message === "string") errorCause = [ec.class, ec.message].filter(Boolean).join(": ");
+						if (e.outcome === "aborted") p.abortedTurns += 1;
+						if (diag !== undefined) {
+							// A real error keeps the headline cause slot; an abort that merely follows
+							// it must not push the useful message off the line. Aborts alone: report
+							// the abort.
+							if (e.outcome === "error") errorCause = diag;
+							else abortedCause = diag;
+						}
 					}
 					perTask.set(e.task, p);
 				}
@@ -483,7 +497,7 @@ export function aggregate(
 					tokens: tokensOf(e.tokens),
 					aborted: !!e.aborted,
 					...(p && p.turnMs > 0 ? { turnMs: p.turnMs } : {}),
-					...(p && p.errorTurns > 0 ? { errorTurns: p.errorTurns, errorMs: p.errorMs } : {}),
+					...(p && p.errorTurns > 0 ? { errorTurns: p.errorTurns, errorMs: p.errorMs, ...(p.abortedTurns > 0 ? { abortedTurns: p.abortedTurns } : {}) } : {}),
 					...(p?.model ? { model: p.model } : {}),
 				});
 				if (typeof e.ts === "number") settleTs.set(index, e.ts);
@@ -564,6 +578,7 @@ export function aggregate(
 				}
 			: {}),
 		...(errorCause ? { errorCause } : {}),
+		...(abortedCause ? { abortedCause } : {}),
 		...(idleGaps > 0 ? { idle: { ms: idleMs, maxMs: idleMaxMs, gaps: idleGaps } } : {}),
 		...(checkpointCounts.fire > 0 || checkpointCounts.create > 0
 			? { checkpoints: { ...checkpointCounts, fires: checkpointFires, todoRowTs } }
