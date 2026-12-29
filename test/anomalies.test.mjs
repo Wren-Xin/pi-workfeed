@@ -372,6 +372,36 @@ const ctxNone = buildDigest(aggregate(noUsage.events, {}, noUsage.integrity));
 check("a session with no usage rows prints no context section (058-1)", !ctxNone.includes("## context size"), true);
 
 
+// ---- 2n. attribution gets its honest denominator (062-7 / 065-6 / 067-7) ----
+const attrCase = (withEarlyCalls) => {
+	const rows = [
+		line({ ...base, ts: 1000, t: "session", model: "m", provider: "p" }),
+		line({ ...base, ts: 1050, t: "prompt", chars: 5, model: "m" }),
+	];
+	// calls before any list exists: they cannot carry an item, and must not dilute the rate silently
+	if (withEarlyCalls) {
+		rows.push(line({ ...base, ts: 1060, t: "tool", phase: "start", id: "e1", name: "read" }));
+		rows.push(line({ ...base, ts: 1070, t: "tool", phase: "end", id: "e1", name: "read", durMs: 10 }));
+		rows.push(line({ ...base, ts: 1080, t: "tool", phase: "start", id: "e2", name: "bash" }));
+		rows.push(line({ ...base, ts: 1090, t: "tool", phase: "end", id: "e2", name: "bash", durMs: 10 }));
+	}
+	rows.push(line({ ...base, ts: 1100, t: "todo", items: [{ id: 1, status: "in_progress", text: "step" }] }));
+	rows.push(line({ ...base, ts: 1150, t: "tool", phase: "start", id: "a1", name: "edit", item: 1 }));
+	rows.push(line({ ...base, ts: 1160, t: "tool", phase: "end", id: "a1", name: "edit", durMs: 10, item: 1 }));
+	rows.push(line({ ...base, ts: 1170, t: "tool", phase: "start", id: "a2", name: "read" }));
+	rows.push(line({ ...base, ts: 1180, t: "tool", phase: "end", id: "a2", name: "read", durMs: 10 }));
+	rows.push(line({ ...base, ts: 1300, t: "settle", taskMs: 200, aborted: false, turns: 1, tools: 3, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }));
+	const p = parseLogDetailed(rows.join("\n"));
+	return buildDigest(aggregate(p.events, {}, p.integrity));
+};
+const attrSplit = attrCase(true);
+check("overall rate is still stated (062-7)", attrSplit.includes("- item attribution: 1/4 calls carry an item (25%)"), true);
+check("the restricted rate is added when calls predate any list (062-7)", attrSplit.includes("after the first list: 1/2 (50%)"), true);
+const attrClean = attrCase(false);
+check("no clause when every call follows a list (062-7)", !attrClean.includes("after the first list"), true);
+check("and the overall rate then already equals the honest one (062-7)", attrClean.includes("- item attribution: 1/2 calls carry an item (50%)"), true);
+
+
 // ---- 3. response accounting: fire after the last todo row is ignored ----
 const ignoredOnly = parseLogDetailed([
 	line({ ...base, ts: 1000, t: "session" }),

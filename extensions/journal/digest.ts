@@ -215,6 +215,8 @@ export interface DigestInput {
 		unfinished: number;
 		/** finished calls carrying an `item` attribution */
 		attributed: number;
+		/** calls made after the session's first todo list, and how many of those carry an item; absent when every call was after a list existed */
+		afterList?: { calls: number; attributed: number };
 		/** settled tasks whose token total is non-zero */
 		tasksWithTokens: number;
 		/** user prompts seen (one per task) */
@@ -358,7 +360,12 @@ export function buildDigest(input: DigestInput): string {
 		lines.push("## data quality");
 		lines.push("");
 		lines.push(`- tool calls: ${q.calls} finished${q.unfinished > 0 ? `, ${q.unfinished} started without an end line (crash, kill or abort)` : ""}`);
-		lines.push(`- item attribution: ${q.attributed}/${q.calls} calls carry an item (${pctAttr})`);
+		// The overall share is a mix of two populations: calls made while a list existed and calls
+		// made in sessions that never declared one. Stating the restricted rate keeps a low number
+		// from reading as "the tool fails to attribute" when half the calls had no list to belong to.
+		const al = q.afterList;
+		const alNote = al ? ` · after the first list: ${al.attributed}/${al.calls} (${Math.round((al.attributed / al.calls) * 100)}%)` : "";
+		lines.push(`- item attribution: ${q.attributed}/${q.calls} calls carry an item (${pctAttr})${alNote}`);
 		if (todos.length === 0 && q.calls >= 3) {
 			// No todo line means either the extension never loaded or the model never
 			// built a list. The digest cannot tell which, so state only what is visible.

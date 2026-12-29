@@ -268,6 +268,12 @@ export function aggregate(
 	// That sum is what the model was handed, so its growth is the session filling its window —
 	// measured, not inferred. The window's limit is not in the log, so no percentage of it is derived.
 	const ctxSeries: Array<{ ts: number; task?: number; turn?: number; prompt: number }> = [];
+	// Attribution needs its own denominator. Half of the calls in a real corpus happen in sessions
+	// that never declare a todo list at all (analysis, Q&A), so the overall percentage reads as
+	// "the tool forgets to attribute" when the truth is "no list existed to attribute to".
+	let callsAfterList = 0;
+	let attributedAfterList = 0;
+	let listEverSeen = false;
 	// wire v3 anomaly sources: distinct writer pids, checkpoint lifecycle rows, and
 	// completions that failed to persist. Checkpoint response accounting reads only
 	// these rows (see digest.ts §anomalies).
@@ -463,6 +469,10 @@ export function aggregate(
 					.map((l) => l.trim())
 					.filter(Boolean)
 					.pop();
+				if (listEverSeen) {
+					callsAfterList += 1;
+					if (e.item !== undefined && e.item !== null) attributedAfterList += 1;
+				}
 				tools.push({
 					name: String(e.name ?? "?"),
 					task: e.task ?? 0,
@@ -479,6 +489,7 @@ export function aggregate(
 				break;
 			}
 			case "todo": {
+				listEverSeen = true;
 				if (typeof e.ts === "number") todoRowTs.push(e.ts);
 				const items = e.items as Array<Record<string, unknown>> | undefined;
 				if (!Array.isArray(items)) break;
@@ -792,6 +803,9 @@ export function aggregate(
 			calls: tools.length,
 			unfinished: [...startIds].filter((id) => !endIds.has(id)).length,
 			attributed: tools.filter((t) => t.item !== undefined).length,
+			// Only emitted when some calls happened before any list existed — that is the whole
+			// point: without it a 48% overall reads as "attribution is broken".
+			afterList: callsAfterList > 0 && callsAfterList < tools.length ? { calls: callsAfterList, attributed: attributedAfterList } : undefined,
 			tasksWithTokens: tasks.filter((t) => t.tokens.total > 0).length,
 			// A prompt with no settle is a task that never closed (killed, crashed, still
 			// running). It is not zero-duration — it is unknown, and must be said out loud.
