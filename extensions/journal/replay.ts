@@ -261,7 +261,13 @@ export function aggregate(
 		skipped: 0,
 		lastError: undefined as string | undefined,
 		lastSkip: undefined as string | undefined,
+		/** when each compaction ran, so the context-size curve can be read against it */
+		at: [] as number[],
 	};
+	// Prompt size actually sent per turn: `input + cacheRead + cacheWrite` from the turn.end usage.
+	// That sum is what the model was handed, so its growth is the session filling its window —
+	// measured, not inferred. The window's limit is not in the log, so no percentage of it is derived.
+	const ctxSeries: Array<{ ts: number; task?: number; turn?: number; prompt: number }> = [];
 	// wire v3 anomaly sources: distinct writer pids, checkpoint lifecycle rows, and
 	// completions that failed to persist. Checkpoint response accounting reads only
 	// these rows (see digest.ts §anomalies).
@@ -389,6 +395,9 @@ export function aggregate(
 					}
 					perTask.set(e.task, p);
 				}
+				const usage = e.usage as Record<string, number | Record<string, unknown>> | undefined;
+				const prompt = usage ? (Number(usage.input) || 0) + (Number(usage.cacheRead) || 0) + (Number(usage.cacheWrite) || 0) : 0;
+				if (prompt > 0) ctxSeries.push({ ts: e.ts ?? 0, task: typeof e.task === "number" ? e.task : undefined, turn: typeof e.turn === "number" ? e.turn : undefined, prompt });
 				const cost = (e.usage as Record<string, number | Record<string, unknown>> | undefined)?.cost;
 				if (typeof cost === "number" && cost > 0) {
 					costTotal += cost;
@@ -566,6 +575,7 @@ export function aggregate(
 			}
 			case "compact":
 				compaction.runs += 1;
+				if (typeof e.ts === "number") compaction.at.push(e.ts);
 				break;
 			case "compact_failed": {
 				// pi answers a premature `/compact` with "Nothing to compact (session too
@@ -674,6 +684,24 @@ export function aggregate(
 		...(modelsSeen.length > 1 ? { modelsSeen } : {}),
 		...(switches.length > 0 ? { switches } : {}),
 		...(providersSeen.length > 1 ? { providersSeen } : {}),
+		// Prompt sizes actually sent, in log order. Only what the usage rows carry: no window limit
+		// is known from the log, so nothing here is expressed as a share of the context.
+		...(ctxSeries.length > 0
+			? {
+					context: (() => {
+						const peak = ctxSeries.reduce((m, s) => (s.prompt > m.prompt ? s : m), ctxSeries[0]);
+						return {
+							turns: ctxSeries.length,
+							first: ctxSeries[0].prompt,
+							last: ctxSeries[ctxSeries.length - 1].prompt,
+							peak: peak.prompt,
+							peakTs: peak.ts,
+							...(peak.task !== undefined ? { peakTask: peak.task } : {}),
+							...(peak.turn !== undefined ? { peakTurn: peak.turn } : {}),
+						};
+					})(),
+				}
+			: {}),
 		cwd,
 		...(sessionFile ? { sessionFile } : {}),
 		events: events.length,

@@ -341,6 +341,37 @@ check("a single-provider session prints no providers line (057-C13)", !busyMd.in
 check("a session with no switch gets no restart tail (L)", !idledMd.includes("just after the restart"), true);
 
 
+// ---- 2m. context size is measured, and never as a share of the window (058-1) ----
+const ctxCase = (withCompact) => {
+	const rows = [
+		line({ ...base, ts: 1000, t: "session", model: "m", provider: "p" }),
+		line({ ...base, ts: 1100, t: "prompt", chars: 5, model: "m" }),
+		line({ ...base, ts: 1200, t: "turn", phase: "end", turn: 0, durMs: 500, outcome: "ok", usage: { input: 1200, cacheRead: 30000, cacheWrite: 0, output: 300 } }),
+		line({ ...base, ts: 1300, t: "turn", phase: "end", turn: 1, durMs: 500, outcome: "ok", usage: { input: 4000, cacheRead: 92000, cacheWrite: 0, output: 120 } }),
+	];
+	if (withCompact) rows.push(line({ ...base, ts: 1350, t: "compact", reason: "auto" }));
+	rows.push(line({ ...base, ts: 1400, t: "settle", taskMs: 1000, aborted: false, turns: 2, tools: 0, tokens: { input: 5200, output: 420, cacheRead: 122000, cacheWrite: 0, total: 127620 } }));
+	const p = parseLogDetailed(rows.join("\n"));
+	return buildDigest(aggregate(p.events, {}, p.integrity));
+};
+const ctxMd = ctxCase(false);
+check("context section reports what was sent (058-1)", ctxMd.includes("- prompt sent: first 31.2k → last 96.0k over 2 turns"), true);
+check("the peak names its turn (058-1)", /- peak: 96\.0k \(task 1 · turn 1 · \d\d:\d\d:\d\dZ\)/.test(ctxMd), true);
+check("no share-of-window figure is invented (058-1)", !/%\s*(of|used|window)/i.test(ctxMd.split("## context size")[1] ?? ""), true);
+check("the section states its own limit (058-1)", ctxMd.includes("window limit is not recorded in the log"), true);
+check("no compaction means no compaction line", !ctxMd.includes("compaction ran at"), true);
+const ctxCmp = ctxCase(true);
+check("compaction is shown against the curve (058-1)", /- compaction ran at: \d\d:\d\d:\d\dZ/.test(ctxCmp), true);
+const noUsage = parseLogDetailed([
+	line({ ...base, ts: 1000, t: "session", model: "m", provider: "p" }),
+	line({ ...base, ts: 1100, t: "prompt", chars: 5, model: "m" }),
+	line({ ...base, ts: 1200, t: "turn", phase: "end", turn: 0, durMs: 500, outcome: "ok" }),
+	line({ ...base, ts: 1300, t: "settle", taskMs: 300, aborted: false, turns: 1, tools: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }),
+].join("\n"));
+const ctxNone = buildDigest(aggregate(noUsage.events, {}, noUsage.integrity));
+check("a session with no usage rows prints no context section (058-1)", !ctxNone.includes("## context size"), true);
+
+
 // ---- 3. response accounting: fire after the last todo row is ignored ----
 const ignoredOnly = parseLogDetailed([
 	line({ ...base, ts: 1000, t: "session" }),

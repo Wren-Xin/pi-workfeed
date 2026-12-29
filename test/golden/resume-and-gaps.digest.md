@@ -44,6 +44,12 @@ slowest calls
 - 2s · bash · task 1 · item 1
 - 2s · read · task 1
 
+## context size
+
+- prompt sent: first 100 → last 100 over 1 turn
+- peak: 100 (task 1 · turn 1 · 02:40:10Z)
+_prompt size only; the model's window limit is not recorded in the log, so no share of it is claimed_
+
 ## todo items (2)
 
 0/2 completed · accumulated in-progress time 0s · 1 dropped from the list (timing kept)

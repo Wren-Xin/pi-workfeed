@@ -153,6 +153,8 @@ export interface DigestInput {
 	switches?: Array<{ ts: number; model: string; provider?: string }>;
 	/** providers that actually answered, in first-seen order; absent when there was only one */
 	providersSeen?: string[];
+	/** prompt tokens actually sent per turn (input + cacheRead + cacheWrite); no window limit is known from the log, so no share of it is claimed */
+	context?: { turns: number; first: number; last: number; peak: number; peakTs: number; peakTask?: number; peakTurn?: number };
 	cwd: string;
 	/** pi session file, home-collapsed to `~` by the reader; absent when the log has no such row */
 	sessionFile?: string;
@@ -225,8 +227,10 @@ export interface DigestInput {
 			failed: number;
 			/** aborted, or "nothing to compact": an empty answer, not a failure */
 			skipped: number;
-			lastError?: string;
-			lastSkip?: string;
+		lastError?: string;
+		lastSkip?: string;
+		/** timestamps of compaction runs, for reading against the context-size curve */
+		at?: number[];
 		};
 		/** what the parser had to drop, and why */
 		integrity?: LogIntegrity;
@@ -271,6 +275,9 @@ const fmtTokens = (t: TokenBuckets): string => {
 	// number that says the endpoint is doing its job. They must not share a column.
 	return `${k(t.input)} in${cached > 0 ? ` (+${k(cached)} cached)` : ""} / ${k(t.output)} out / ${k(t.total)} total`;
 };
+
+/** a bare token count, formatted like the buckets above (used by the context-size section) */
+const fmtK = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 
 /** Slowest tool calls, in duration order (monotonic duration wins over wall clock). */
 export function slowestTools(tools: ToolRecord[], n = 5): ToolRecord[] {
@@ -635,6 +642,27 @@ export function buildDigest(input: DigestInput): string {
 			const why = failLine ? ` · ${clip(failLine, 90)}` : "";
 			lines.push(`- ${t.name} · task ${t.task}${code}${why} · ${new Date(t.ts).toISOString().slice(11, 19)}Z`);
 		}
+		lines.push("");
+	}
+
+	// ---- context size ----
+	// What the model was actually handed each turn: input + cacheRead + cacheWrite from the usage
+	// rows, i.e. a measurement, not an estimate. Growth is the session filling its window, and the
+	// compaction timestamps let a reader see what it hit before shrinking. Deliberately absent: any
+	// share-of-window figure — the limit belongs to the model and changes with it, and the log does
+	// not carry it. Printing "78% used" would put an invented number where a real one ends.
+	if (input.context) {
+		const c = input.context;
+		const when = (ts: number) => new Date(ts).toISOString().slice(11, 19) + "Z";
+		lines.push("## context size");
+		lines.push("");
+		lines.push(`- prompt sent: first ${fmtK(c.first)} → last ${fmtK(c.last)} over ${c.turns} turn${c.turns === 1 ? "" : "s"}`);
+		lines.push(`- peak: ${fmtK(c.peak)} (task ${c.peakTask ?? "?"} · turn ${c.peakTurn ?? "?"} · ${when(c.peakTs)})`);
+		const cmp = input.quality?.compaction?.at ?? [];
+		if (cmp.length > 0) {
+			lines.push(`- compaction ran at: ${cmp.map(when).join(", ")}`);
+		}
+		lines.push("_prompt size only; the model's window limit is not recorded in the log, so no share of it is claimed_");
 		lines.push("");
 	}
 
