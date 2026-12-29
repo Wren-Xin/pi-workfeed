@@ -1,5 +1,45 @@
 # Changelog
 
+## [0.4.1] - 2026-12-29
+
+Digest-layer truth fixes: six places where the derived summary asserted something the log
+contradicted, or stayed silent about a gap. Wire v3 is unchanged — no new event type, no new wire
+field — and every change is in the read-only projection or in the tool's own wording. This is a
+patch line because it adds no capability: it removes claims the data cannot support.
+
+Fixed:
+
+- **cost** — the line claimed `the endpoints seen reported no usage cost` while the log carried a
+  per-turn cost object (`{total, totalFromProvider:false}`): the aggregator accepted only a numeric
+  `cost`, so the estimate was skipped and the denial was false. Three states now: a host-reported
+  number is summed, an estimate object is admitted as present **without surfacing any amount**, and
+  only a log with no cost rows says `not recorded`. The writer's `usage` annotation no longer
+  asserts `Record<string, number>`.
+- **tools vs tasks** — `## tools` counts calls from tasks that never settled, while `## tasks`
+  omits those tasks; the two disagreed with no stated reason. The tools section now names the gap
+  (`N of these calls sit in M tasks with no settle … unknown, not zero`).
+- **aborted turns are failed turns** — pi attaches the same `turn.end.error` diagnostic to an abort
+  as to an endpoint failure (schema §14: the field is absent only when the turn did not fail), yet
+  only `outcome=error` was counted, so a session whose only failure was a kill printed
+  `- none recorded`. The line splits `(a error, b aborted)` and the tasks table `(a err, b abort)`;
+  with no aborts the wording is byte-identical to before.
+- **failure causes are no longer overwritten** — a single slot held the last cause, so an earlier
+  distinct failure vanished (observed on a real session: `terminated: read ECONNRESET` lost behind
+  `ECONNREFUSED`). Distinct causes are listed with counts (`causes: 1× …, 2× …`), capped at three
+  with `+N more`, and turns that failed without a diagnostic are stated as
+  `N without a recorded cause` so the counts close. One distinct cause keeps the old `cause:` wording.
+- **session idle no longer asserts "not working"** across a gap that contains activity of a task
+  with no settle. The measured duration is deliberately unchanged (digests already read stay
+  comparable); the line adds how much of that window was occupied (`≈Xs`) and concludes
+  *not proven idle*.
+- **failed writes are no longer counted as changes** — a path exists only on a tool's START row
+  while the outcome exists only on its END row, so the fold was outcome-blind by construction. A
+  write reported failed is demoted to `!path`; a call with no END row stays listed, because its
+  outcome is unproven rather than failed.
+- docs — the four cost statements (`README.md`, `docs/schema.md` §8, `docs/verification.md`, the
+  analysis skill) match the new policy, and the skill's `error turns` row documents the split and
+  the cause list.
+
 ## [0.4.0] - 2026-12-25
 
 Wire v3, extended **additively** (`SCHEMA_VERSION` stays 3, no new event type): a checkpoint
